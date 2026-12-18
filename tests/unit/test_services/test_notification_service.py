@@ -323,3 +323,24 @@ async def test_delivery_records_email_sender_error(
     assert delivered == 0
     assert event.status == "FAILED"
     assert event.error_message == "Resend API error (401): invalid api key"
+
+
+@pytest.mark.unit
+async def test_create_email_channel_rejects_invalid_email_format(
+    test_db: AsyncSession,
+) -> None:
+    from monitoring.schemas.notification import (
+        NotificationChannelCreate,
+        NotificationChannelType,
+    )
+    from monitoring.services.notification_service import NotificationChannelService
+
+    service = NotificationChannelService(test_db)
+    with pytest.raises(ValueError, match="valid email address"):
+        await service.create_channel(
+            NotificationChannelCreate(
+                name="Typo email",
+                channel_type=NotificationChannelType.EMAIL,
+                config={"email": "not-an-email"},
+            )
+        )

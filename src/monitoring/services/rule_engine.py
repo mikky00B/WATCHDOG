@@ -131,15 +131,21 @@ class ConsecutiveFailuresRule(Rule):
                 threshold=threshold,
             )
 
-            # Collect error messages for context
-            error_messages = [
-                check.error_message
-                for check in recent_checks[:3]  # Show last 3
-                if check.error_message
-            ]
+            # Collect error messages for context, deduplicated (the same
+            # check failing three times would otherwise repeat one line) and
+            # capped so alert rows stay readable.
+            error_messages = list(
+                dict.fromkeys(
+                    check.error_message
+                    for check in recent_checks[:3]  # Show last 3
+                    if check.error_message
+                )
+            )
             error_context = (
                 "; ".join(error_messages) if error_messages else "No error details"
             )
+            if len(error_context) > 300:
+                error_context = error_context[:297] + "…"
 
             return AlertCreate(
                 monitor_id=monitor.id,

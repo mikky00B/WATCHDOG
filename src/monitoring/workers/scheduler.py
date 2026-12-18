@@ -107,7 +107,11 @@ class MonitorScheduler:
     async def _initialize_rules(self) -> None:
         """Initialize rules for all active monitors on startup."""
         async with AsyncSessionLocal() as db:
-            stmt = select(Monitor).where(Monitor.enabled == True)  # noqa: E712
+            stmt = (
+                select(Monitor)
+                .where(Monitor.enabled == True)  # noqa: E712
+                .order_by(Monitor.created_at.asc(), Monitor.id.asc())
+            )
             result = await db.execute(stmt)
             monitors = list(result.scalars().all())
 
@@ -146,7 +150,11 @@ class MonitorScheduler:
     async def _run_checks(self) -> None:
         """Run checks for all monitors that are due."""
         async with AsyncSessionLocal() as db:
-            stmt = select(Monitor).where(Monitor.enabled == True)  # noqa: E712
+            stmt = (
+                select(Monitor)
+                .where(Monitor.enabled == True)  # noqa: E712
+                .order_by(Monitor.created_at.asc(), Monitor.id.asc())
+            )
             result = await db.execute(stmt)
             monitors = list(result.scalars().all())
 

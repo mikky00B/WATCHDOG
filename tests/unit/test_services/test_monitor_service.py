@@ -142,3 +142,45 @@ async def test_delete_monitor_not_found(test_db: AsyncSession) -> None:
     service = MonitorService(test_db)
     result = await service.delete_monitor(uuid4())
     assert result is False
+
+
+@pytest.mark.unit
+async def test_get_monitor_summaries_returns_latest_metrics_and_24h_uptime(
+    test_db: AsyncSession,
+    sample_monitor: Monitor,
+) -> None:
+    from datetime import UTC, datetime
+    from monitoring.models.check_result import CheckResult
+
+    test_db.add_all(
+        [
+            CheckResult(
+                monitor_id=sample_monitor.id,
+                status_code=500,
+                latency_ms=420.0,
+                success=False,
+                error_message="Server error",
+                checked_at=datetime.now(UTC),
+            ),
+            CheckResult(
+                monitor_id=sample_monitor.id,
+                status_code=200,
+                latency_ms=112.4,
+                success=True,
+                meta={
+                    "final_url": "https://www.example.com/",
+                    "warning": "Response resembles a parked or expired domain page.",
+                },
+                checked_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await test_db.flush()
+
+    summaries = await MonitorService(test_db).get_monitor_summaries([sample_monitor.id])
+    summary = summaries[sample_monitor.id]
+    assert summary["last_status_code"] == 200
+    assert summary["last_latency_ms"] == 112.4
+    assert summary["last_resolved_url"] == "https://www.example.com/"
+    assert "parked" in str(summary["last_warning"])
+    assert summary["uptime_24h"] == 50.0

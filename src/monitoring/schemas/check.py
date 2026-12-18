@@ -27,6 +27,7 @@ class CheckResultResponse(CheckResultBase):
 
     id: int
     monitor_id: int
+    meta: dict[str, object] | None = None
     checked_at: datetime
 
 

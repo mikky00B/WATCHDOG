@@ -230,6 +230,11 @@ class MonitorResponse(BaseModel):
     ssl_issuer: str | None = None
     last_checked_at: datetime | None
     next_check_at: datetime | None = None
+    last_latency_ms: float | None = None
+    last_status_code: int | None = None
+    last_resolved_url: str | None = None
+    last_warning: str | None = None
+    uptime_24h: float | None = None
     created_at: datetime
     updated_at: datetime
 

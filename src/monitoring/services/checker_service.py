@@ -28,6 +28,55 @@ settings = get_settings()
 
 DEFAULT_SSL_EXPIRY_THRESHOLD_DAYS = 14
 
+_PARKED_DOMAIN_MARKERS = (
+    "this domain is parked",
+    "domain has expired",
+    "domain is expired",
+    "domain is for sale",
+    "buy this domain",
+    "sedoparking",
+    "hugedomains.com",
+    "afternic.com",
+    "godaddy.com/domainsearch",
+    "dan.com/buy-domain",
+    "this web page is parked",
+    "renew this domain",
+)
+
+
+def _extract_http_meta(monitor: Monitor, response: httpx.Response) -> dict[str, object] | None:
+    """Capture resolved URL, redirect target, and parked-domain hints from an HTTP response."""
+    meta: dict[str, object] = {}
+    response_url = getattr(response, "url", None)
+    if isinstance(response_url, (str, httpx.URL)):
+        final_url = str(response_url)
+        if final_url:
+            meta["final_url"] = final_url
+
+    headers = getattr(response, "headers", None)
+    if headers and hasattr(headers, "get"):
+        location = headers.get("location") or headers.get("Location")
+        if isinstance(location, str) and location.strip():
+            meta["redirect_location"] = location.strip()
+
+    # Flag likely parked/expired domain pages on 2xx responses when no content assertion is set.
+    if (
+        200 <= response.status_code < 300
+        and not monitor.expected_response_text
+        and not monitor.expected_json
+    ):
+        body_text = getattr(response, "text", None)
+        if isinstance(body_text, str) and body_text:
+            sample = body_text[:16384].lower()
+            if any(marker in sample for marker in _PARKED_DOMAIN_MARKERS):
+                meta["suspected_parked"] = True
+                meta["warning"] = (
+                    "Response resembles a parked or expired domain page. "
+                    "Add a keyword check to verify real site content."
+                )
+
+    return meta or None
+
 
 class CheckerService:
     """Performs health checks on monitors with rate limiting and retries.
@@ -168,6 +217,8 @@ class CheckerService:
                             f"{monitor.response_time_threshold_ms}ms"
                         )
 
+                    http_meta = _extract_http_meta(monitor, response)
+
                     logger.info(
                         "http_check_complete",
                         monitor_id=monitor.id,
@@ -182,6 +233,7 @@ class CheckerService:
                         latency_ms=latency_ms,
                         success=success,
                         error_message=failure_reason,
+                        meta=http_meta,
                         checked_at=datetime.now(UTC),
                     )
 

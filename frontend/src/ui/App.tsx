@@ -6,22 +6,32 @@ import {
   Bell,
   Building2,
   ChevronDown,
+  ChevronRight,
   CheckCircle2,
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gauge,
   Home,
+  Info,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   MonitorCheck,
+  MoreHorizontal,
   Network,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RadioTower,
+  RefreshCw,
   ScrollText,
+  Send,
   Server,
   ShieldCheck,
   SquareChartGantt,
@@ -217,10 +227,245 @@ function NotificationProvider({ children }: { children: React.ReactNode }) {
 
 function formatDate(value: string | null | undefined) {
   if (!value) return "Not yet";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
   return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
+}
+
+function formatRelativeTime(value: string | null | undefined) {
+  if (!value) return null;
+  const date = new Date(value);
+  const diffSeconds = Math.round((Date.now() - date.getTime()) / 1000);
+  if (Number.isNaN(diffSeconds)) return null;
+  if (diffSeconds < 0) {
+    const ahead = Math.abs(diffSeconds);
+    if (ahead < 60) return `in ${ahead}s`;
+    if (ahead < 3600) return `in ${Math.round(ahead / 60)}m`;
+    return `in ${Math.round(ahead / 3600)}h`;
+  }
+  if (diffSeconds < 15) return "Just now";
+  if (diffSeconds < 60) return `${diffSeconds}s ago`;
+  const diffMinutes = Math.round(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.round(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.round(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return formatDate(value);
+}
+
+function Timestamp({
+  value,
+  fallback = "Not yet",
+  showFull = false,
+}: {
+  value: string | null | undefined;
+  fallback?: string;
+  showFull?: boolean;
+}) {
+  if (!value) {
+    return <span className="timestamp-text">{fallback}</span>;
+  }
+  const full = formatDate(value);
+  const relative = formatRelativeTime(value);
+  if (showFull) {
+    return (
+      <span className="timestamp-text" title={full}>
+        {relative ? `${relative} · ${full}` : full}
+      </span>
+    );
+  }
+  return (
+    <span className="timestamp-text" title={full}>
+      {relative ?? full}
+    </span>
+  );
+}
+
+const MONITOR_TYPE_LABELS: Record<string, string> = {
+  WEBSITE: "Website",
+  API: "API",
+  HEARTBEAT: "Heartbeat",
+  SSL: "SSL",
+  DNS: "DNS",
+  TCP: "TCP",
+};
+
+function formatMonitorType(type: string) {
+  return MONITOR_TYPE_LABELS[type.toUpperCase()] ?? type;
+}
+
+const INTERVAL_PRESETS = [
+  { label: "30 seconds", value: 30 },
+  { label: "1 minute", value: 60 },
+  { label: "5 minutes (recommended)", value: 300 },
+  { label: "15 minutes", value: 900 },
+  { label: "30 minutes", value: 1800 },
+  { label: "1 hour", value: 3600 },
+];
+
+function formatInterval(seconds: number) {
+  if (seconds < 60) return `${seconds} seconds`;
+  if (seconds === 60) return "1 minute";
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return hours === 1 ? "1 hour" : `${hours} hours`;
+  }
+  if (seconds % 60 === 0) return `${seconds / 60} minutes`;
+  return `${seconds}s`;
+}
+
+function normalizeUrlInput(raw: string, type: MonitorType) {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (type === "WEBSITE" || type === "API" || type === "SSL") {
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+      return `https://${trimmed}`;
+    }
+  }
+  return trimmed;
+}
+
+function suggestNameFromUrl(raw: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withScheme);
+    const host = parsed.hostname.replace(/^www\./i, "");
+    if (!host) return "";
+    return host;
+  } catch {
+    return "";
+  }
+}
+
+function upsertMonitorInCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  organizationPublicId: string,
+  monitor: Monitor,
+) {
+  queryClient.setQueriesData<{ monitors: Monitor[]; total: number }>(
+    { queryKey: ["monitors", organizationPublicId] },
+    (existing) => {
+      if (!existing) return existing;
+      const withoutDup = existing.monitors.filter((item) => item.public_id !== monitor.public_id);
+      const next = [monitor, ...withoutDup];
+      return {
+        monitors: next,
+        total: Math.max(existing.total, next.length),
+      };
+    },
+  );
+  queryClient.setQueryData(["monitor", monitor.public_id], monitor);
+  queryClient.invalidateQueries({ queryKey: ["monitors"] });
+  queryClient.invalidateQueries({ queryKey: ["stats"] });
+  queryClient.invalidateQueries({ queryKey: ["shell-health"] });
+  queryClient.invalidateQueries({ queryKey: ["service-health"] });
+}
+
+function PasswordInput({
+  value,
+  onChange,
+  minLength,
+  required,
+  autoComplete,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  minLength?: number;
+  required?: boolean;
+  autoComplete?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-field">
+      <input
+        type={visible ? "text" : "password"}
+        value={value}
+        minLength={minLength}
+        autoComplete={autoComplete}
+        onChange={(event) => onChange(event.target.value)}
+        required={required}
+      />
+      <button
+        type="button"
+        className="password-toggle"
+        aria-label={visible ? "Hide password" : "Show password"}
+        title={visible ? "Hide password" : "Show password"}
+        onClick={() => setVisible((current) => !current)}
+      >
+        {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+      </button>
+    </div>
+  );
+}
+
+function NoAlertChannelBanner({
+  organization,
+  showWhenEmpty = true,
+  showConfiguredSummary = false,
+}: {
+  organization: Organization;
+  showWhenEmpty?: boolean;
+  showConfiguredSummary?: boolean;
+}) {
+  const channelsQuery = useQuery({
+    queryKey: ["alert-channels", organization.id],
+    queryFn: () => alertChannelService.list(organization.id),
+    staleTime: 30000,
+  });
+  if (channelsQuery.isPending || channelsQuery.isError) return null;
+  const activeChannels = (channelsQuery.data?.channels ?? []).filter((channel) => channel.is_active);
+  if (activeChannels.length === 0) {
+    if (!showWhenEmpty) return null;
+    return (
+      <div className="banner warn" role="status">
+        <div className="banner-body">
+          <AlertTriangle size={18} />
+          <div>
+            <strong>No active alert channels in {organization.name}</strong>
+            <p>
+              Downtime alerts are sent to all active channels in this workspace. Add an email or Telegram
+              channel so you get notified if a monitor goes down.
+            </p>
+          </div>
+        </div>
+        <div className="banner-actions">
+          <Link className="button primary compact" to="/app/alert-channels">
+            Add alert channel
+          </Link>
+        </div>
+      </div>
+    );
+  }
+  if (!showConfiguredSummary) return null;
+  const names = activeChannels.map((channel) => channel.name).join(", ");
+  return (
+    <div className="banner info" role="status">
+      <div className="banner-body">
+        <Info size={18} />
+        <div>
+          <strong>Workspace-wide alerting active</strong>
+          <p>
+            Downtime and recovery alerts for this monitor will notify: <strong>{names}</strong>.
+          </p>
+        </div>
+      </div>
+      <div className="banner-actions">
+        <Link className="button secondary compact" to="/app/alert-channels">
+          Manage channels
+        </Link>
+      </div>
+    </div>
+  );
 }
 
 function formatMonth(value: string) {
@@ -278,19 +523,32 @@ function useAuth() {
 }
 
 function useOrganizations() {
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    localStorage.getItem("watchdog_organization_public_id"),
+  );
   const query = useQuery({
     queryKey: ["organizations"],
     queryFn: organizationService.list,
     enabled: Boolean(getToken()),
   });
   const organizations = query.data?.organizations ?? [];
-  const selectedId = localStorage.getItem("watchdog_organization_public_id");
   const selected =
     organizations.find((organization) => organization.public_id === selectedId) ?? organizations[0];
-  if (selected && selected.public_id !== selectedId) {
-    localStorage.setItem("watchdog_organization_public_id", selected.public_id);
-  }
-  return { ...query, organizations, selected };
+
+  useEffect(() => {
+    if (selected && selected.public_id !== selectedId) {
+      localStorage.setItem("watchdog_organization_public_id", selected.public_id);
+      setSelectedId(selected.public_id);
+    }
+  }, [selected, selectedId]);
+
+  const selectOrganization = useCallback((publicId: string) => {
+    localStorage.setItem("watchdog_organization_public_id", publicId);
+    setSelectedId(publicId);
+  }, []);
+
+  const isLoading = Boolean(getToken()) && (query.isPending || query.isLoading);
+  return { ...query, isLoading, organizations, selected, selectOrganization };
 }
 
 const lpFeatures = [
@@ -627,11 +885,11 @@ function AuthPage({ mode }: { mode: "login" | "register" }) {
         </label>
         <label>
           Password
-          <input
-            type="password"
+          <PasswordInput
             value={password}
             minLength={8}
-            onChange={(event) => setPassword(event.target.value)}
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            onChange={setPassword}
             required
           />
         </label>
@@ -711,11 +969,11 @@ function PasswordResetPage() {
             </label>
             <label>
               New password
-              <input
-                type="password"
+              <PasswordInput
                 minLength={8}
+                autoComplete="new-password"
                 value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
+                onChange={setNewPassword}
                 required
               />
             </label>
@@ -740,7 +998,13 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-function StatusBeacon({ organization }: { organization?: Organization }) {
+function StatusBeacon({
+  organization,
+  isLoadingOrganization = false,
+}: {
+  organization?: Organization;
+  isLoadingOrganization?: boolean;
+}) {
   const query = useQuery({
     queryKey: ["shell-health", organization?.public_id],
     queryFn: () => analyticsService.serviceHealth(organization!.public_id),
@@ -750,7 +1014,7 @@ function StatusBeacon({ organization }: { organization?: Organization }) {
   });
   const counts = query.data?.counts;
   let tone = "muted";
-  let label = "No workspace selected";
+  let label = isLoadingOrganization ? "Loading workspace…" : "No workspace selected";
   if (organization && counts) {
     const total =
       counts.UP + counts.DOWN + counts.DEGRADED + counts.MAINTENANCE + counts.OTHER;
@@ -786,11 +1050,47 @@ function Shell() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const { organizations, selected } = useOrganizations();
+  const {
+    organizations,
+    selected,
+    selectOrganization,
+    isLoading: isOrganizationsLoading,
+  } = useOrganizations();
   const [isMobileNavOpen, setMobileNavOpen] = useState(false);
   const [isAccountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const notify = useNotify();
+
+  const observabilityRoutes = [
+    "/app/health",
+    "/app/logs",
+    "/app/infrastructure",
+    "/app/traces",
+    "/app/slos",
+    "/app/dashboards",
+  ];
+  const isOnObservabilityRoute = observabilityRoutes.some((prefix) =>
+    location.pathname.startsWith(prefix),
+  );
+  const [isObservabilityOpen, setObservabilityOpen] = useState<boolean>(() => {
+    const saved = localStorage.getItem("watchdog_nav_observability_open");
+    if (saved !== null) return saved === "true";
+    return isOnObservabilityRoute;
+  });
+
+  useEffect(() => {
+    if (isOnObservabilityRoute && !isObservabilityOpen) {
+      setObservabilityOpen(true);
+    }
+  }, [isOnObservabilityRoute, isObservabilityOpen]);
+
+  const toggleObservability = () => {
+    setObservabilityOpen((current) => {
+      const next = !current;
+      localStorage.setItem("watchdog_nav_observability_open", String(next));
+      return next;
+    });
+  };
 
   // Dismiss the account menu on outside clicks and Escape.
   useEffect(() => {
@@ -815,23 +1115,48 @@ function Shell() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [isAccountMenuOpen]);
-  const navItems = [
-    { to: "/app", label: "Overview", icon: Home },
-    { to: "/app/monitors", label: "Monitors", icon: MonitorCheck },
-    { to: "/app/health", label: "Service Health", icon: Activity },
-    { to: "/app/alerts", label: "Alerts", icon: Bell },
-    { to: "/app/incidents", label: "Incidents", icon: AlertTriangle },
-    { to: "/app/clients", label: "Clients", icon: Users },
-    { to: "/app/maintenance", label: "Maintenance", icon: Wrench },
-    { to: "/app/logs", label: "Logs", icon: ScrollText },
-    { to: "/app/infrastructure", label: "Infrastructure", icon: Server },
-    { to: "/app/traces", label: "Traces", icon: Network },
-    { to: "/app/slos", label: "SLOs", icon: Target },
-    { to: "/app/dashboards", label: "Dashboards", icon: LayoutDashboard },
-    { to: "/app/alert-channels", label: "Alert Channels", icon: Bell },
-    { to: "/app/api-keys", label: "API Keys", icon: KeyRound },
-    { to: "/app/status-pages", label: "Status Pages", icon: RadioTower },
-    { to: "/app/reports", label: "Reports", icon: SquareChartGantt },
+
+  const navGroups = [
+    {
+      label: "Core",
+      collapsible: false,
+      items: [
+        { to: "/app", label: "Overview", icon: Home },
+        { to: "/app/monitors", label: "Monitors", icon: MonitorCheck },
+        { to: "/app/alerts", label: "Alerts", icon: Bell },
+        { to: "/app/incidents", label: "Incidents", icon: AlertTriangle },
+        { to: "/app/alert-channels", label: "Alert Channels", icon: Send },
+      ],
+    },
+    {
+      label: "Clients & Status",
+      collapsible: false,
+      items: [
+        { to: "/app/clients", label: "Clients", icon: Users },
+        { to: "/app/status-pages", label: "Status Pages", icon: RadioTower },
+        { to: "/app/maintenance", label: "Maintenance", icon: Wrench },
+        { to: "/app/reports", label: "Reports", icon: SquareChartGantt },
+      ],
+    },
+    {
+      label: "Observability",
+      collapsible: true,
+      isOpen: isObservabilityOpen,
+      onToggle: toggleObservability,
+      items: [
+        { to: "/app/health", label: "Service Health", icon: Activity },
+        { to: "/app/logs", label: "Logs", icon: ScrollText },
+        { to: "/app/infrastructure", label: "Infrastructure", icon: Server },
+        { to: "/app/traces", label: "Traces", icon: Network },
+        { to: "/app/slos", label: "SLOs", icon: Target },
+        { to: "/app/dashboards", label: "Dashboards", icon: LayoutDashboard },
+      ],
+    },
+    {
+      label: "Settings",
+      collapsible: false,
+      items: [{ to: "/app/api-keys", label: "API Keys", icon: KeyRound }],
+    },
   ];
 
   useEffect(() => {
@@ -849,6 +1174,8 @@ function Shell() {
     notify("Logged out.");
     navigate("/login", { state: { notice: "Logged out." } });
   }
+
+  const isCreatingOrgRoute = location.pathname === "/app/organizations/new";
 
   return (
     <div className={isMobileNavOpen ? "app-shell nav-open" : "app-shell"}>
@@ -872,23 +1199,45 @@ function Shell() {
               <X size={18} />
             </button>
           </div>
-          <StatusBeacon organization={selected} />
+          <StatusBeacon organization={selected} isLoadingOrganization={isOrganizationsLoading} />
           <nav className="side-nav">
-            {navItems.map((item) => {
-              const isActive =
-                item.to === "/app"
-                  ? location.pathname === item.to
-                  : location.pathname.startsWith(item.to);
+            {navGroups.map((group) => {
+              const showItems = !group.collapsible || group.isOpen;
               return (
-              <Link
-                key={item.to}
-                className={isActive ? "active" : undefined}
-                aria-current={isActive ? "page" : undefined}
-                to={item.to}
-              >
-                <item.icon size={18} />
-                {item.label}
-              </Link>
+                <div className="nav-group" key={group.label}>
+                  {group.collapsible ? (
+                    <button
+                      type="button"
+                      className="nav-group-toggle"
+                      aria-expanded={group.isOpen}
+                      onClick={group.onToggle}
+                    >
+                      <span>{group.label}</span>
+                      {group.isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
+                  ) : (
+                    <span className="nav-group-label">{group.label}</span>
+                  )}
+                  {showItems
+                    ? group.items.map((item) => {
+                        const isActive =
+                          item.to === "/app"
+                            ? location.pathname === item.to
+                            : location.pathname.startsWith(item.to);
+                        return (
+                          <Link
+                            key={item.to}
+                            className={isActive ? "active" : undefined}
+                            aria-current={isActive ? "page" : undefined}
+                            to={item.to}
+                          >
+                            <item.icon size={18} />
+                            {item.label}
+                          </Link>
+                        );
+                      })
+                    : null}
+                </div>
               );
             })}
           </nav>
@@ -905,13 +1254,19 @@ function Shell() {
             </button>
             <div className="workspace-selector">
               <span className="eyebrow">Workspace</span>
-              {organizations.length ? (
+              {isOrganizationsLoading ? (
+                <select disabled aria-label="Loading workspace">
+                  <option>Loading workspace…</option>
+                </select>
+              ) : organizations.length ? (
                 <select
+                  aria-label="Select workspace"
                   value={selected?.public_id ?? ""}
                   onChange={(event) => {
-                    localStorage.setItem("watchdog_organization_public_id", event.target.value);
+                    const nextOrg = organizations.find((org) => org.public_id === event.target.value);
+                    selectOrganization(event.target.value);
                     queryClient.invalidateQueries();
-                    notify("Workspace switched.", "info");
+                    notify(`Switched to ${nextOrg?.name ?? "workspace"}.`, "info");
                   }}
                 >
                   {organizations.map((organization) => (
@@ -922,15 +1277,19 @@ function Shell() {
                 </select>
               ) : (
                 <select disabled aria-label="No workspace yet">
-                  <option>No organization yet</option>
+                  <option>No workspace yet</option>
                 </select>
               )}
             </div>
             <div className="header-actions">
-              {organizations.length ? (
-                <Link className="button secondary" to="/app/organizations/new">
-                  <Building2 size={16} />
-                  Organization
+              {!isOrganizationsLoading && organizations.length ? (
+                <Link
+                  className="button secondary"
+                  to="/app/organizations/new"
+                  title="Create another workspace (organization)"
+                >
+                  <Plus size={16} />
+                  New workspace
                 </Link>
               ) : null}
               <div className="account-menu" ref={accountMenuRef}>
@@ -957,28 +1316,34 @@ function Shell() {
             </div>
           </header>
           <main className="content">
-            <Routes>
-              <Route path="/" element={selected ? <Overview organization={selected} /> : <EmptyOrganizations />} />
-              <Route path="/organizations/new" element={<CreateOrganization />} />
-              <Route path="/monitors" element={<MonitorList organization={selected} />} />
-              <Route path="/monitors/new" element={<CreateMonitor organization={selected} />} />
-              <Route path="/monitors/:monitorId" element={<MonitorDetail />} />
-              <Route path="/alerts" element={<Alerts organization={selected} />} />
-              <Route path="/incidents" element={<IncidentList organization={selected} />} />
-              <Route path="/incidents/:incidentId" element={<IncidentDetail />} />
-              <Route path="/clients" element={<Clients organization={selected} />} />
-              <Route path="/maintenance" element={<MaintenancePage organization={selected} />} />
-              <Route path="/logs" element={<LogsPage organization={selected} />} />
-              <Route path="/infrastructure" element={<InfrastructurePage organization={selected} />} />
-              <Route path="/traces" element={<TracesPage organization={selected} />} />
-              <Route path="/slos" element={<SlosPage organization={selected} />} />
-              <Route path="/dashboards" element={<DashboardsPage organization={selected} />} />
-              <Route path="/health" element={<HealthPage organization={selected} />} />
-              <Route path="/api-keys" element={<ApiKeysPage organization={selected} />} />
-              <Route path="/alert-channels" element={<AlertChannels organization={selected} />} />
-              <Route path="/status-pages" element={<StatusPages organization={selected} />} />
-              <Route path="/reports" element={<Reports organization={selected} />} />
-            </Routes>
+            {isOrganizationsLoading && !isCreatingOrgRoute ? (
+              <SkeletonGrid label="Loading workspace…" />
+            ) : !selected && !isCreatingOrgRoute ? (
+              <EmptyOrganizations />
+            ) : (
+              <Routes>
+                <Route path="/" element={selected ? <Overview organization={selected} /> : <EmptyOrganizations />} />
+                <Route path="/organizations/new" element={<CreateOrganization />} />
+                <Route path="/monitors" element={<MonitorList organization={selected} />} />
+                <Route path="/monitors/new" element={<CreateMonitor organization={selected} />} />
+                <Route path="/monitors/:monitorId" element={<MonitorDetail organization={selected} />} />
+                <Route path="/alerts" element={<Alerts organization={selected} />} />
+                <Route path="/incidents" element={<IncidentList organization={selected} />} />
+                <Route path="/incidents/:incidentId" element={<IncidentDetail />} />
+                <Route path="/clients" element={<Clients organization={selected} />} />
+                <Route path="/maintenance" element={<MaintenancePage organization={selected} />} />
+                <Route path="/logs" element={<LogsPage organization={selected} />} />
+                <Route path="/infrastructure" element={<InfrastructurePage organization={selected} />} />
+                <Route path="/traces" element={<TracesPage organization={selected} />} />
+                <Route path="/slos" element={<SlosPage organization={selected} />} />
+                <Route path="/dashboards" element={<DashboardsPage organization={selected} />} />
+                <Route path="/health" element={<HealthPage organization={selected} />} />
+                <Route path="/api-keys" element={<ApiKeysPage organization={selected} />} />
+                <Route path="/alert-channels" element={<AlertChannels organization={selected} />} />
+                <Route path="/status-pages" element={<StatusPages organization={selected} />} />
+                <Route path="/reports" element={<Reports organization={selected} />} />
+              </Routes>
+            )}
           </main>
         </div>
     </div>
@@ -1008,8 +1373,16 @@ function CreateOrganization() {
     mutationFn: () => organizationService.create({ name, slug: slug || slugify(name) }),
     onSuccess: (organization) => {
       localStorage.setItem("watchdog_organization_public_id", organization.public_id);
+      queryClient.setQueryData<{ organizations: Organization[]; total: number }>(
+        ["organizations"],
+        (existing) => {
+          const current = existing?.organizations ?? [];
+          const next = [organization, ...current.filter((item) => item.public_id !== organization.public_id)];
+          return { organizations: next, total: next.length };
+        },
+      );
       queryClient.invalidateQueries({ queryKey: ["organizations"] });
-      notify(`${organization.name} created.`);
+      notify(`Workspace "${organization.name}" created.`);
       navigate("/app");
     },
   });
@@ -1091,10 +1464,13 @@ function Overview({ organization }: { organization: Organization }) {
   return (
     <section>
       <PageHeader title="Overview" description="Current health across monitors, incidents, and alerts." />
-      {stats.isLoading ? <SkeletonGrid /> : null}
+      {stats.isLoading ? <SkeletonGrid label="Loading overview…" /> : null}
       {stats.isError ? <ErrorBox message={unwrapError(stats.error)} /> : null}
       {data ? (
         <>
+          {monitors.data && monitors.data.monitors.length > 0 ? (
+            <NoAlertChannelBanner organization={organization} />
+          ) : null}
           {monitors.data && !monitors.data.monitors.length ? (
             <div className="cta-panel">
               <div>
@@ -1158,14 +1534,134 @@ function Overview({ organization }: { organization: Organization }) {
   );
 }
 
+function MonitorRowMenu({
+  monitor,
+  onRunCheck,
+  onTogglePause,
+  onDelete,
+  disabled,
+}: {
+  monitor: Monitor;
+  onRunCheck: () => void;
+  onTogglePause: () => void;
+  onDelete: () => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="overflow-menu" ref={menuRef}>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={`More actions for ${monitor.name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="More actions"
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+      {open ? (
+        <div className="overflow-popover" role="menu">
+          {monitor.monitor_type !== "HEARTBEAT" ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onRunCheck();
+              }}
+            >
+              <RefreshCw size={14} />
+              Run check now
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onTogglePause();
+            }}
+          >
+            {monitor.enabled ? <Pause size={14} /> : <Play size={14} />}
+            {monitor.enabled ? "Pause monitor" : "Resume monitor"}
+          </button>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            className="danger-item"
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+          >
+            <Trash2 size={14} />
+            Delete monitor
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function MonitorList({ organization }: { organization?: Organization }) {
   const queryClient = useQueryClient();
   const notify = useNotify();
   const confirmAction = useConfirm();
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [environmentInput, setEnvironmentInput] = useState("");
+  const [tagInput, setTagInput] = useState("");
   const [environmentFilter, setEnvironmentFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setEnvironmentFilter(environmentInput.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [environmentInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setTagFilter(tagInput.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [tagInput]);
+
+  const hasFilters = Boolean(typeFilter || statusFilter || environmentInput || tagInput);
+  const clearFilters = () => {
+    setTypeFilter("");
+    setStatusFilter("");
+    setEnvironmentInput("");
+    setTagInput("");
+    setEnvironmentFilter("");
+    setTagFilter("");
+  };
+
   // Hooks must run unconditionally: the query stays registered even when no
   // organization is selected yet, otherwise React throws "rendered more hooks".
   const query = useQuery({
@@ -1178,19 +1674,58 @@ function MonitorList({ organization }: { organization?: Organization }) {
         tag: tagFilter || undefined,
       }),
     enabled: Boolean(organization),
+    refetchOnMount: "always",
+    refetchInterval: (q) => {
+      const items = q.state.data?.monitors ?? [];
+      const awaitingFirstCheck = items.some(
+        (m) => m.enabled && m.monitor_type !== "HEARTBEAT" && (m.status === "UNKNOWN" || !m.last_checked_at),
+      );
+      return awaitingFirstCheck ? 10000 : false;
+    },
   });
   const remove = useMutation({
     mutationFn: (id: string) => monitorService.remove(id),
     onSuccess: (_data, id) => {
       const monitor = (query.data?.monitors ?? []).find((item) => item.public_id === id);
       queryClient.invalidateQueries({ queryKey: ["monitors"] });
-      notify(`${monitor?.name ?? "Monitor"} deleted.`);
+      queryClient.invalidateQueries({ queryKey: ["stats"] });
+      queryClient.invalidateQueries({ queryKey: ["shell-health"] });
+      notify(`"${monitor?.name ?? "Monitor"}" deleted.`);
     },
   });
+  const runCheck = useMutation({
+    mutationFn: (monitor: Monitor) => monitorService.runCheck(monitor.public_id),
+    onSuccess: (result, monitor) => {
+      queryClient.invalidateQueries({ queryKey: ["monitors"] });
+      queryClient.invalidateQueries({ queryKey: ["shell-health"] });
+      notify(
+        result.success
+          ? `"${monitor.name}" check passed${result.latency_ms ? ` (${Math.round(result.latency_ms)} ms)` : ""}.`
+          : `"${monitor.name}" check failed${result.error_message ? `: ${result.error_message}` : "."}`,
+        result.success ? "success" : "info",
+      );
+    },
+  });
+  const togglePause = useMutation({
+    mutationFn: (monitor: Monitor) =>
+      monitor.enabled ? monitorService.pause(monitor.public_id) : monitorService.resume(monitor.public_id),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ["monitors"] });
+      queryClient.invalidateQueries({ queryKey: ["shell-health"] });
+      notify(`"${updated.name}" ${updated.enabled ? "resumed" : "paused"}.`);
+    },
+  });
+
   if (!organization) {
     return <EmptyOrganizations />;
   }
   const monitors = query.data?.monitors ?? [];
+  const pendingFirstChecks = monitors.filter(
+    (monitor) =>
+      monitor.enabled &&
+      monitor.monitor_type !== "HEARTBEAT" &&
+      (monitor.status === "UNKNOWN" || !monitor.last_checked_at),
+  );
 
   return (
     <section>
@@ -1200,72 +1735,168 @@ function MonitorList({ organization }: { organization?: Organization }) {
           New monitor
         </Link>
       </PageHeader>
-      <form
-        className="filter-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          query.refetch();
-        }}
-      >
-        <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+      {monitors.length > 0 ? <NoAlertChannelBanner organization={organization} /> : null}
+      {pendingFirstChecks.length > 0 ? (
+        <div className="banner info" role="status">
+          <div className="banner-body">
+            <Loader2 size={17} className="spin" aria-hidden="true" />
+            <div>
+              <strong>
+                Waiting for first check on {pendingFirstChecks.length} monitor
+                {pendingFirstChecks.length === 1 ? "" : "s"}
+              </strong>
+              <p>
+                New monitors are checked automatically within ~1 minute. This page refreshes every 10 seconds,
+                or use the row menu to run a check immediately.
+              </p>
+            </div>
+          </div>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="button secondary compact"
+              disabled={query.isFetching}
+              onClick={() => query.refetch()}
+            >
+              <RefreshCw size={14} />
+              Refresh now
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className="filter-row" role="search" aria-label="Filter monitors">
+        <select
+          aria-label="Filter by type"
+          value={typeFilter}
+          onChange={(event) => setTypeFilter(event.target.value)}
+        >
           <option value="">All types</option>
-          {["WEBSITE", "API", "HEARTBEAT", "SSL", "DNS", "TCP"].map((option) => (
-            <option key={option}>{option}</option>
+          {(["WEBSITE", "API", "HEARTBEAT", "SSL", "DNS", "TCP"] as MonitorType[]).map((option) => (
+            <option key={option} value={option}>
+              {formatMonitorType(option)}
+            </option>
           ))}
         </select>
-        <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+        >
           <option value="">All statuses</option>
           {["UP", "DOWN", "DEGRADED", "PAUSED", "MAINTENANCE", "UNKNOWN"].map((option) => (
-            <option key={option}>{option}</option>
+            <option key={option} value={option}>
+              {option}
+            </option>
           ))}
         </select>
         <input
-          placeholder="Environment"
-          value={environmentFilter}
-          onChange={(event) => setEnvironmentFilter(event.target.value)}
+          aria-label="Filter by exact environment"
+          placeholder="Environment (exact)"
+          value={environmentInput}
+          onChange={(event) => setEnvironmentInput(event.target.value)}
         />
-        <input placeholder="Tag" value={tagFilter} onChange={(event) => setTagFilter(event.target.value)} />
-        <button className="button secondary compact" type="submit">
-          Filter
-        </button>
-      </form>
-      {query.isLoading ? <TableSkeleton /> : null}
+        <input
+          aria-label="Filter by exact tag"
+          placeholder="Tag (exact)"
+          value={tagInput}
+          onChange={(event) => setTagInput(event.target.value)}
+        />
+        {hasFilters ? (
+          <button className="button secondary compact" type="button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        ) : null}
+      </div>
+      {query.isPending || query.isLoading ? <TableSkeleton label="Loading monitors…" /> : null}
       {query.isError ? <ErrorBox message={unwrapError(query.error)} /> : null}
       {remove.isError ? <ErrorBox message={unwrapError(remove.error)} /> : null}
-      {!query.isLoading && !monitors.length ? <EmptyInline text="No monitors yet." /> : null}
+      {runCheck.isError ? <ErrorBox message={unwrapError(runCheck.error)} /> : null}
+      {togglePause.isError ? <ErrorBox message={unwrapError(togglePause.error)} /> : null}
+      {!query.isPending && !query.isLoading && !monitors.length ? (
+        <EmptyInline text={hasFilters ? "No monitors match these filters." : "No monitors yet."} />
+      ) : null}
       {monitors.length ? (
         <DataTable
-          headers={["Name", "Type", "Target", "Status", "Last checked", ""]}
-          rows={monitors.map((monitor) => [
-            <Link to={`/app/monitors/${monitor.public_id}`}>{monitor.name}</Link>,
-            monitor.monitor_type,
-            monitor.heartbeat_url ?? monitor.url ?? "Heartbeat",
-            <span className={statusClass(monitor.status)}>{monitor.status}</span>,
-            formatDate(monitor.last_checked_at),
-            <div className="row-actions">
-              <Link className="button compact" to={`/app/monitors/${monitor.public_id}`}>
-                View
-              </Link>
-              <button
-                className="icon-button"
-                title="Delete monitor"
-                aria-label={`Delete monitor ${monitor.name}`}
-                disabled={remove.isPending}
-                onClick={() => {
-                  confirmAction({
-                    title: `Delete monitor "${monitor.name}"?`,
-                    message: "Its check history and incidents will remain in reports.",
-                  }).then((confirmed) => {
-                    if (confirmed) {
-                      remove.mutate(monitor.public_id);
-                    }
-                  });
-                }}
+          headers={["Name", "Type", "Target", "Status", "Response / 24h", "Last checked", ""]}
+          rows={monitors.map((monitor) => {
+            const target = monitor.heartbeat_url ?? monitor.url ?? "Heartbeat";
+            const resolved =
+              monitor.last_resolved_url && monitor.last_resolved_url !== monitor.url
+                ? monitor.last_resolved_url
+                : null;
+            const isAwaitingFirst =
+              monitor.enabled &&
+              monitor.monitor_type !== "HEARTBEAT" &&
+              (monitor.status === "UNKNOWN" || !monitor.last_checked_at);
+
+            return [
+              <div className="monitor-name-cell">
+                <Link to={`/app/monitors/${monitor.public_id}`}>{monitor.name}</Link>
+                {monitor.last_warning ? (
+                  <span className="monitor-warning-hint" title={monitor.last_warning}>
+                    <AlertTriangle size={12} />
+                    Possible parked/expired page
+                  </span>
+                ) : null}
+              </div>,
+              formatMonitorType(monitor.monitor_type),
+              <div className="target-cell">
+                <span className="truncate-link" title={target}>
+                  {target}
+                </span>
+                {resolved ? (
+                  <span className="resolved-url" title={`Resolved / redirected to ${resolved}`}>
+                    → {resolved}
+                  </span>
+                ) : null}
+              </div>,
+              <span
+                className={statusClass(monitor.status)}
+                title={
+                  isAwaitingFirst
+                    ? "First check runs automatically within ~1 minute"
+                    : monitor.last_status_code
+                      ? `HTTP ${monitor.last_status_code}`
+                      : undefined
+                }
               >
-                <Trash2 size={16} />
-              </button>
-            </div>,
-          ])}
+                {isAwaitingFirst ? "PENDING" : monitor.status}
+              </span>,
+              <div>
+                <span>
+                  {monitor.last_latency_ms != null ? `${Math.round(monitor.last_latency_ms)} ms` : "—"}
+                </span>
+                {monitor.uptime_24h != null ? (
+                  <span className="sub-metric">{monitor.uptime_24h}% uptime</span>
+                ) : null}
+              </div>,
+              <Timestamp
+                value={monitor.last_checked_at}
+                fallback={isAwaitingFirst ? "Within ~1 min" : "Not yet"}
+              />,
+              <div className="row-actions">
+                <Link className="button compact" to={`/app/monitors/${monitor.public_id}`}>
+                  View
+                </Link>
+                <MonitorRowMenu
+                  monitor={monitor}
+                  disabled={remove.isPending || runCheck.isPending || togglePause.isPending}
+                  onRunCheck={() => runCheck.mutate(monitor)}
+                  onTogglePause={() => togglePause.mutate(monitor)}
+                  onDelete={() => {
+                    confirmAction({
+                      title: `Delete monitor "${monitor.name}"?`,
+                      message: "Its check history and incidents will remain in reports.",
+                    }).then((confirmed) => {
+                      if (confirmed) {
+                        remove.mutate(monitor.public_id);
+                      }
+                    });
+                  }}
+                />
+              </div>,
+            ];
+          })}
         />
       ) : null}
     </section>
@@ -1276,14 +1907,19 @@ function CreateMonitor({ organization }: { organization?: Organization }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const notify = useNotify();
+  const [mode, setMode] = useState<"single" | "bulk">("single");
   const [type, setType] = useState<MonitorType>("WEBSITE");
   const [name, setName] = useState("");
+  const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [url, setUrl] = useState("");
   const [method, setMethod] = useState("GET");
   const [interval, setIntervalValue] = useState(300);
+  const [customInterval, setCustomInterval] = useState(false);
   const [expectedStatus, setExpectedStatus] = useState(200);
   const [expectedText, setExpectedText] = useState("");
   const [requestBody, setRequestBody] = useState("");
+  const [timeoutSeconds, setTimeoutSeconds] = useState(5);
+  const [latencyThreshold, setLatencyThreshold] = useState<number | "">("");
   const [clientId, setClientId] = useState("");
   const [environment, setEnvironment] = useState("");
   const [tags, setTags] = useState("");
@@ -1291,32 +1927,48 @@ function CreateMonitor({ organization }: { organization?: Organization }) {
   const [port, setPort] = useState("");
   const [recordType, setRecordType] = useState<DnsRecordType>("A");
   const [expectedValues, setExpectedValues] = useState("");
+  const [addAnother, setAddAnother] = useState(false);
+  const [sessionCreatedCount, setSessionCreatedCount] = useState(0);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
+  // Bulk URL creation state
+  const [bulkText, setBulkText] = useState("");
+  const [bulkType, setBulkType] = useState<MonitorType>("WEBSITE");
+  const [bulkInterval, setBulkInterval] = useState(300);
+  const [bulkResults, setBulkResults] = useState<{
+    created: Monitor[];
+    failed: { line: string; error: string }[];
+  } | null>(null);
+
   const clients = useQuery({
     queryKey: ["clients", organization?.public_id],
     queryFn: () => clientService.list(organization!.public_id),
     enabled: Boolean(organization),
   });
   const [created, setCreated] = useState<Monitor | null>(null);
+
   const mutation = useMutation({
     mutationFn: () => {
       if (!organization) {
-        throw new Error("Create an organization before adding monitors.");
+        throw new Error("Create a workspace before adding monitors.");
       }
-      return (
-      monitorService.create({
+      const normalizedUrl = type === "HEARTBEAT" ? null : normalizeUrlInput(url, type);
+      const finalName = name.trim() || (normalizedUrl ? suggestNameFromUrl(normalizedUrl) : "");
+      return monitorService.create({
         organization_id: organization.public_id,
         client_id: clientId || null,
-        name,
+        name: finalName,
         monitor_type: type,
-        url: type === "HEARTBEAT" ? null : url,
+        url: normalizedUrl,
         http_method: method,
-        expected_status_code: type === "HEARTBEAT" ? null : expectedStatus,
-        expected_response_text: expectedText || null,
-        request_body: requestBody || null,
+        expected_status_code: type === "WEBSITE" || type === "API" ? expectedStatus : null,
+        expected_response_text: expectedText.trim() || null,
+        request_body: type === "API" ? requestBody || null : null,
         interval_seconds: interval,
-        timeout_seconds: 5,
+        timeout_seconds: timeoutSeconds,
+        response_time_threshold_ms: latencyThreshold === "" ? null : latencyThreshold,
         enabled: true,
-        environment: environment || null,
+        environment: environment.trim() || null,
         tags: tags
           .split(",")
           .map((tag) => tag.trim())
@@ -1324,19 +1976,108 @@ function CreateMonitor({ organization }: { organization?: Organization }) {
         ...(type === "SSL" ? { ssl_expiry_threshold_days: sslThresholdDays } : {}),
         ...(type === "TCP" ? { port: port ? Number(port) : null } : {}),
         ...(type === "DNS"
-          ? { record_type: recordType, expected_values: expectedValues.split("\n").map((line) => line.trim()).filter(Boolean) }
+          ? {
+              record_type: recordType,
+              expected_values: expectedValues
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean),
+            }
           : {}),
-      })
-      );
+      });
     },
     onSuccess: (monitor) => {
       setCreated(monitor);
-      queryClient.invalidateQueries({ queryKey: ["monitors", organization?.public_id] });
-      if (monitor.monitor_type !== "HEARTBEAT") {
-        notify(`${monitor.name} created.`);
+      if (organization) {
+        upsertMonitorInCache(queryClient, organization.public_id, monitor);
+      }
+      if (monitor.monitor_type === "HEARTBEAT") {
+        notify(`"${monitor.name}" created. Copy the heartbeat URL to start reporting.`);
+        return;
+      }
+      if (addAnother) {
+        setSessionCreatedCount((count) => count + 1);
+        notify(`"${monitor.name}" created. Ready for the next monitor.`);
+        setName("");
+        setNameManuallyEdited(false);
+        setUrl("");
+        setExpectedText("");
+        setRequestBody("");
+        setPort("");
+        setExpectedValues("");
+        window.setTimeout(() => urlInputRef.current?.focus(), 0);
+        return;
+      }
+      notify(`"${monitor.name}" created. First check will run within ~1 minute.`);
+      navigate("/app/monitors");
+    },
+  });
+
+  const parsedBulkLines = useMemo(() => {
+    return bulkText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const pipeIndex = line.indexOf("|");
+        if (pipeIndex !== -1) {
+          const customName = line.slice(0, pipeIndex).trim();
+          const rawUrl = line.slice(pipeIndex + 1).trim();
+          const normalized = normalizeUrlInput(rawUrl, bulkType);
+          return { line, name: customName || suggestNameFromUrl(normalized), url: normalized };
+        }
+        const normalized = normalizeUrlInput(line, bulkType);
+        return { line, name: suggestNameFromUrl(normalized) || normalized, url: normalized };
+      });
+  }, [bulkText, bulkType]);
+
+  const bulkMutation = useMutation({
+    mutationFn: async () => {
+      if (!organization) {
+        throw new Error("Create a workspace before adding monitors.");
+      }
+      const createdList: Monitor[] = [];
+      const failedList: { line: string; error: string }[] = [];
+      for (const item of parsedBulkLines) {
+        try {
+          const monitor = await monitorService.create({
+            organization_id: organization.public_id,
+            client_id: clientId || null,
+            name: item.name,
+            monitor_type: bulkType,
+            url: item.url,
+            http_method: "GET",
+            expected_status_code: bulkType === "WEBSITE" || bulkType === "API" ? 200 : null,
+            interval_seconds: bulkInterval,
+            timeout_seconds: 5,
+            enabled: true,
+            environment: environment.trim() || null,
+            tags: tags
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+            ...(bulkType === "SSL" ? { ssl_expiry_threshold_days: 14 } : {}),
+          });
+          createdList.push(monitor);
+          upsertMonitorInCache(queryClient, organization.public_id, monitor);
+        } catch (err) {
+          failedList.push({ line: item.line, error: unwrapError(err) });
+        }
+      }
+      return { created: createdList, failed: failedList };
+    },
+    onSuccess: (result) => {
+      setBulkResults(result);
+      if (result.created.length && !result.failed.length) {
+        notify(
+          `Created ${result.created.length} monitor${result.created.length === 1 ? "" : "s"}. First checks run within ~1 minute.`,
+        );
         navigate("/app/monitors");
-      } else {
-        notify(`${monitor.name} created. Copy the heartbeat URL to start reporting.`);
+      } else if (result.created.length) {
+        notify(
+          `Created ${result.created.length} monitor(s), ${result.failed.length} failed.`,
+          "info",
+        );
       }
     },
   });
@@ -1350,165 +2091,424 @@ function CreateMonitor({ organization }: { organization?: Organization }) {
       <PageHeader
         title="New monitor"
         description={`Create a website, API, SSL, DNS, TCP, or heartbeat monitor in ${organization.name}.`}
-      />
-      <form
-        className="form-panel wide"
-        onSubmit={(event) => {
-          event.preventDefault();
-          mutation.mutate();
-        }}
       >
-        <div className="segmented">
-          {(["WEBSITE", "API", "HEARTBEAT", "SSL", "DNS", "TCP"] as MonitorType[]).map((option) => (
-            <button
-              type="button"
-              key={option}
-              className={type === option ? "active" : ""}
-              onClick={() => setType(option)}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-        <label>
-          Name
-          <input value={name} onChange={(event) => setName(event.target.value)} required />
-        </label>
-        <label>
-          Client
-          <select value={clientId} onChange={(event) => setClientId(event.target.value)}>
-            <option value="">No client</option>
-            {(clients.data?.clients ?? []).map((client) => (
-              <option key={client.public_id} value={client.public_id}>
-                {client.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {type !== "HEARTBEAT" ? (
-          <label>
-            {type === "TCP" ? "Target host (e.g. tcp://db.example.com)" : type === "DNS" ? "Domain (e.g. example.com)" : "Target URL"}
-            <input
-              type={type === "WEBSITE" || type === "API" ? "url" : "text"}
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              required
-            />
-          </label>
-        ) : null}
-        {type !== "HEARTBEAT" ? (
-          <p className="field-hint">
-            Public targets only — localhost and private network addresses are blocked.
-          </p>
-        ) : null}
-        <div className="form-grid">
-          {type === "WEBSITE" || type === "API" ? (
+        <Link className="button secondary" to="/app/monitors">
+          Back to monitors
+        </Link>
+      </PageHeader>
+      <NoAlertChannelBanner organization={organization} showConfiguredSummary />
+      <div className="mode-tabs" role="tablist" aria-label="Monitor creation mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "single"}
+          className={mode === "single" ? "active" : ""}
+          onClick={() => setMode("single")}
+        >
+          Single monitor
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "bulk"}
+          className={mode === "bulk" ? "active" : ""}
+          onClick={() => setMode("bulk")}
+        >
+          Bulk add URLs
+        </button>
+      </div>
+
+      {mode === "bulk" ? (
+        <form
+          className="form-panel wide"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (parsedBulkLines.length) {
+              bulkMutation.mutate();
+            }
+          }}
+        >
+          <div className="form-grid">
             <label>
-              Method
-              <select value={method} onChange={(event) => setMethod(event.target.value)}>
-                {["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((option) => (
-                  <option key={option}>{option}</option>
+              Monitor type
+              <select
+                value={bulkType}
+                onChange={(event) => setBulkType(event.target.value as MonitorType)}
+              >
+                {(["WEBSITE", "API", "SSL"] as MonitorType[]).map((option) => (
+                  <option key={option} value={option}>
+                    {formatMonitorType(option)}
+                  </option>
                 ))}
               </select>
             </label>
-          ) : null}
+            <label>
+              Check interval
+              <select
+                value={bulkInterval}
+                onChange={(event) => setBulkInterval(Number(event.target.value))}
+              >
+                {INTERVAL_PRESETS.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Client (optional)
+              <select value={clientId} onChange={(event) => setClientId(event.target.value)}>
+                <option value="">No client</option>
+                {(clients.data?.clients ?? []).map((client) => (
+                  <option key={client.public_id} value={client.public_id}>
+                    {client.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <label>
-            Interval seconds
-            <input
-              type="number"
-              min={10}
-              max={3600}
-              value={interval}
-              onChange={(event) => setIntervalValue(Number(event.target.value))}
+            URLs (one per line — optionally use <code>Name | https://example.com</code>)
+            <textarea
+              rows={7}
+              value={bulkText}
+              onChange={(event) => setBulkText(event.target.value)}
+              placeholder={"https://example.com\nMy Store | https://shop.example.com\nblog.example.com"}
+              required
             />
           </label>
-          {type === "WEBSITE" || type === "API" ? (
-            <label>
-              Expected status
-              <input
-                type="number"
-                min={100}
-                max={599}
-                value={expectedStatus}
-                onChange={(event) => setExpectedStatus(Number(event.target.value))}
-              />
-            </label>
+          <p className="field-hint">
+            {parsedBulkLines.length
+              ? `${parsedBulkLines.length} monitor${parsedBulkLines.length === 1 ? "" : "s"} ready to create. Bare domains automatically get https://.`
+              : "Paste one URL per line. Public targets only."}
+          </p>
+          {bulkResults?.failed.length ? (
+            <div className="error-box">
+              <strong>Some URLs could not be created:</strong>
+              <ul>
+                {bulkResults.failed.map((item) => (
+                  <li key={item.line}>
+                    {item.line} — {item.error}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
-          {type === "SSL" ? (
-            <label>
-              Warn when expiring within (days)
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={sslThresholdDays}
-                onChange={(event) => setSslThresholdDays(Number(event.target.value))}
-              />
-            </label>
+          <div className="form-actions">
+            <button
+              className="button primary"
+              disabled={!parsedBulkLines.length || bulkMutation.isPending}
+            >
+              {bulkMutation.isPending
+                ? "Creating monitors…"
+                : `Create ${parsedBulkLines.length || ""} monitor${parsedBulkLines.length === 1 ? "" : "s"}`}
+            </button>
+            {bulkResults?.created.length ? (
+              <Link className="button secondary" to="/app/monitors">
+                View monitors
+              </Link>
+            ) : null}
+          </div>
+        </form>
+      ) : (
+        <form
+          className="form-panel wide"
+          onSubmit={(event) => {
+            event.preventDefault();
+            mutation.mutate();
+          }}
+        >
+          {sessionCreatedCount > 0 ? (
+            <div className="banner ok" role="status">
+              <div className="banner-body">
+                <CheckCircle2 size={17} />
+                <span>
+                  Added {sessionCreatedCount} monitor{sessionCreatedCount === 1 ? "" : "s"} so far.
+                </span>
+              </div>
+              <div className="banner-actions">
+                <Link className="button secondary compact" to="/app/monitors">
+                  Done — view monitors
+                </Link>
+              </div>
+            </div>
           ) : null}
-          {type === "TCP" ? (
+          <div className="segmented">
+            {(["WEBSITE", "API", "HEARTBEAT", "SSL", "DNS", "TCP"] as MonitorType[]).map((option) => (
+              <button
+                type="button"
+                key={option}
+                className={type === option ? "active" : ""}
+                onClick={() => setType(option)}
+              >
+                {formatMonitorType(option)}
+              </button>
+            ))}
+          </div>
+          {type !== "HEARTBEAT" ? (
             <label>
-              Port
+              {type === "TCP"
+                ? "Target host (e.g. db.example.com)"
+                : type === "DNS"
+                  ? "Domain (e.g. example.com)"
+                  : "Target URL"}
               <input
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(event) => setPort(event.target.value)}
+                ref={urlInputRef}
+                type="text"
+                inputMode="url"
+                placeholder={
+                  type === "DNS"
+                    ? "example.com"
+                    : type === "TCP"
+                      ? "db.example.com"
+                      : "https://example.com"
+                }
+                value={url}
+                onChange={(event) => {
+                  const nextUrl = event.target.value;
+                  setUrl(nextUrl);
+                  if (!nameManuallyEdited) {
+                    const suggested = suggestNameFromUrl(nextUrl);
+                    if (suggested) setName(suggested);
+                  }
+                }}
+                onBlur={() => {
+                  if (url.trim()) {
+                    const normalized = normalizeUrlInput(url, type);
+                    setUrl(normalized);
+                    if (!nameManuallyEdited && !name.trim()) {
+                      const suggested = suggestNameFromUrl(normalized);
+                      if (suggested) setName(suggested);
+                    }
+                  }
+                }}
                 required
               />
             </label>
           ) : null}
-          {type === "DNS" ? (
+          {type !== "HEARTBEAT" ? (
+            <p className="field-hint">
+              Public targets only — localhost and private network addresses are blocked.
+            </p>
+          ) : null}
+          <div className="form-grid">
             <label>
-              Record type
-              <select value={recordType} onChange={(event) => setRecordType(event.target.value as DnsRecordType)}>
-                {DNS_RECORD_TYPES.map((option) => (
-                  <option key={option}>{option}</option>
+              Name
+              <input
+                value={name}
+                placeholder="Auto-suggested from URL"
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameManuallyEdited(event.target.value.trim().length > 0);
+                }}
+                required
+              />
+            </label>
+            <label>
+              Check interval
+              <select
+                value={customInterval ? "custom" : String(interval)}
+                onChange={(event) => {
+                  if (event.target.value === "custom") {
+                    setCustomInterval(true);
+                  } else {
+                    setCustomInterval(false);
+                    setIntervalValue(Number(event.target.value));
+                  }
+                }}
+              >
+                {INTERVAL_PRESETS.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {preset.label}
+                  </option>
                 ))}
+                <option value="custom">Custom (seconds)…</option>
               </select>
             </label>
+            {customInterval ? (
+              <label>
+                Custom interval (seconds)
+                <input
+                  type="number"
+                  min={10}
+                  max={3600}
+                  value={interval}
+                  onChange={(event) => setIntervalValue(Number(event.target.value))}
+                  required
+                />
+              </label>
+            ) : null}
+            {type === "SSL" ? (
+              <label>
+                Warn when expiring within (days)
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={sslThresholdDays}
+                  onChange={(event) => setSslThresholdDays(Number(event.target.value))}
+                />
+              </label>
+            ) : null}
+            {type === "TCP" ? (
+              <label>
+                Port
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(event) => setPort(event.target.value)}
+                  required
+                />
+              </label>
+            ) : null}
+            {type === "DNS" ? (
+              <label>
+                Record type
+                <select value={recordType} onChange={(event) => setRecordType(event.target.value as DnsRecordType)}>
+                  {DNS_RECORD_TYPES.map((option) => (
+                    <option key={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+          {type === "WEBSITE" || type === "API" ? (
+            <label>
+              Expected keyword in response (optional, recommended)
+              <input
+                value={expectedText}
+                onChange={(event) => setExpectedText(event.target.value)}
+                placeholder={type === "WEBSITE" ? "e.g. your brand name or headline" : "e.g. \"status\":\"ok\""}
+              />
+              <span className="field-hint">
+                Verifies the real page loaded instead of a parked/expired domain returning HTTP 200.
+              </span>
+            </label>
           ) : null}
-        </div>
-        {type === "API" ? (
-          <>
+          {type === "DNS" ? (
             <label>
-              Expected response text
-              <input value={expectedText} onChange={(event) => setExpectedText(event.target.value)} />
+              Expected values (one per line, optional)
+              <textarea
+                value={expectedValues}
+                onChange={(event) => setExpectedValues(event.target.value)}
+                placeholder={"93.184.216.34"}
+              />
             </label>
-            <label>
-              Request body
-              <textarea value={requestBody} onChange={(event) => setRequestBody(event.target.value)} />
-            </label>
-          </>
-        ) : null}
-        {type === "DNS" ? (
-          <label>
-            Expected values (one per line, optional)
-            <textarea
-              value={expectedValues}
-              onChange={(event) => setExpectedValues(event.target.value)}
-              placeholder={"93.184.216.34"}
-            />
-          </label>
-        ) : null}
-        <div className="form-grid">
-          <label>
-            Environment (optional)
-            <input
-              value={environment}
-              onChange={(event) => setEnvironment(event.target.value)}
-              placeholder="production"
-            />
-          </label>
-          <label>
-            Tags (comma-separated, optional)
-            <input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="critical, payments" />
-          </label>
-        </div>
-        {mutation.isError ? <p className="error-text">{unwrapError(mutation.error)}</p> : null}
-        <button className="button primary">Create monitor</button>
-      </form>
+          ) : null}
+          <details className="advanced-section">
+            <summary>
+              <span>Advanced settings (method, status code, timeout, client, environment, tags)</span>
+              <ChevronDown size={16} />
+            </summary>
+            <div className="advanced-section-body">
+              <div className="form-grid">
+                <label>
+                  Client
+                  <select value={clientId} onChange={(event) => setClientId(event.target.value)}>
+                    <option value="">No client</option>
+                    {(clients.data?.clients ?? []).map((client) => (
+                      <option key={client.public_id} value={client.public_id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {type === "WEBSITE" || type === "API" ? (
+                  <>
+                    <label>
+                      HTTP method
+                      <select value={method} onChange={(event) => setMethod(event.target.value)}>
+                        {["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((option) => (
+                          <option key={option}>{option}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Expected status code
+                      <input
+                        type="number"
+                        min={100}
+                        max={599}
+                        value={expectedStatus}
+                        onChange={(event) => setExpectedStatus(Number(event.target.value))}
+                      />
+                    </label>
+                  </>
+                ) : null}
+                <label>
+                  Timeout (seconds)
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={timeoutSeconds}
+                    onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
+                  />
+                </label>
+                <label>
+                  Latency threshold (ms)
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Optional"
+                    value={latencyThreshold}
+                    onChange={(event) =>
+                      setLatencyThreshold(event.target.value ? Number(event.target.value) : "")
+                    }
+                  />
+                </label>
+              </div>
+              {type === "API" ? (
+                <label>
+                  Request body
+                  <textarea value={requestBody} onChange={(event) => setRequestBody(event.target.value)} />
+                </label>
+              ) : null}
+              <div className="form-grid">
+                <label>
+                  Environment (optional)
+                  <input
+                    value={environment}
+                    onChange={(event) => setEnvironment(event.target.value)}
+                    placeholder="production"
+                  />
+                </label>
+                <label>
+                  Tags (comma-separated, optional)
+                  <input
+                    value={tags}
+                    onChange={(event) => setTags(event.target.value)}
+                    placeholder="critical, payments"
+                  />
+                </label>
+              </div>
+            </div>
+          </details>
+          {mutation.isError ? <p className="error-text">{unwrapError(mutation.error)}</p> : null}
+          <div className="form-actions">
+            <button
+              className="button primary"
+              type="submit"
+              disabled={mutation.isPending}
+              onClick={() => setAddAnother(false)}
+            >
+              {mutation.isPending && !addAnother ? "Creating…" : "Create monitor"}
+            </button>
+            {type !== "HEARTBEAT" ? (
+              <button
+                className="button secondary"
+                type="submit"
+                disabled={mutation.isPending}
+                onClick={() => setAddAnother(true)}
+              >
+                {mutation.isPending && addAnother ? "Saving…" : "Save & add another"}
+              </button>
+            ) : null}
+          </div>
+        </form>
+      )}
       {created?.heartbeat_url ? (
         <section className="panel success-panel">
           <h2>Heartbeat URL</h2>
@@ -1529,7 +2529,7 @@ function CreateMonitor({ organization }: { organization?: Organization }) {
   );
 }
 
-function MonitorDetail() {
+function MonitorDetail({ organization }: { organization?: Organization }) {
   const { monitorId = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -1538,84 +2538,150 @@ function MonitorDetail() {
   const query = useQuery({
     queryKey: ["monitor", monitorId],
     queryFn: () => monitorService.get(monitorId),
+    refetchInterval: (q) => {
+      const m = q.state.data;
+      if (m && m.enabled && m.monitor_type !== "HEARTBEAT" && (m.status === "UNKNOWN" || !m.last_checked_at)) {
+        return 10000;
+      }
+      return false;
+    },
   });
   const stats = useQuery({
     queryKey: ["monitor-stats", monitorId],
     queryFn: () => monitorService.stats(monitorId),
+    refetchInterval: () => {
+      const m = query.data;
+      if (m && m.enabled && m.monitor_type !== "HEARTBEAT" && (m.status === "UNKNOWN" || !m.last_checked_at)) {
+        return 10000;
+      }
+      return false;
+    },
   });
   const checks = useQuery({
     queryKey: ["monitor-checks", monitorId],
     queryFn: () => monitorService.checks(monitorId),
+    refetchInterval: () => {
+      const m = query.data;
+      if (m && m.enabled && m.monitor_type !== "HEARTBEAT" && (m.status === "UNKNOWN" || !m.last_checked_at)) {
+        return 10000;
+      }
+      return false;
+    },
   });
   const refreshMonitor = () => {
     queryClient.invalidateQueries({ queryKey: ["monitor", monitorId] });
     queryClient.invalidateQueries({ queryKey: ["monitor-stats", monitorId] });
     queryClient.invalidateQueries({ queryKey: ["monitor-checks", monitorId] });
     queryClient.invalidateQueries({ queryKey: ["monitors"] });
+    queryClient.invalidateQueries({ queryKey: ["shell-health"] });
   };
   const pause = useMutation({
     mutationFn: () => monitorService.pause(monitorId),
     onSuccess: (updated) => {
       refreshMonitor();
-      notify(`${updated.name} paused.`);
+      notify(`"${updated.name}" paused.`);
     },
   });
   const resume = useMutation({
     mutationFn: () => monitorService.resume(monitorId),
     onSuccess: (updated) => {
       refreshMonitor();
-      notify(`${updated.name} resumed.`);
+      notify(`"${updated.name}" resumed.`);
     },
   });
   const runCheck = useMutation({
     mutationFn: () => monitorService.runCheck(monitorId),
     onSuccess: (result) => {
       refreshMonitor();
-      notify(result.success ? "Check completed successfully." : "Check completed with a failure.", result.success ? "success" : "info");
+      notify(
+        result.success
+          ? `"${query.data?.name ?? "Monitor"}" check passed${result.latency_ms ? ` (${Math.round(result.latency_ms)} ms)` : ""}.`
+          : `"${query.data?.name ?? "Monitor"}" check failed${result.error_message ? `: ${result.error_message}` : "."}`,
+        result.success ? "success" : "info",
+      );
     },
   });
   const monitor = query.data;
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
-  const [editInterval, setEditInterval] = useState(60);
+  const [editInterval, setEditInterval] = useState(300);
+  const [editCustomInterval, setEditCustomInterval] = useState(false);
   const [editExpectedStatus, setEditExpectedStatus] = useState<number | "">("");
+  const [editExpectedText, setEditExpectedText] = useState("");
   const [editThreshold, setEditThreshold] = useState<number | "">("");
+  const [editEnvironment, setEditEnvironment] = useState("");
+  const [editTags, setEditTags] = useState("");
 
   useEffect(() => {
     if (!monitor) return;
     setEditName(monitor.name);
     setEditUrl(monitor.url ?? "");
     setEditInterval(monitor.interval_seconds);
+    setEditCustomInterval(!INTERVAL_PRESETS.some((p) => p.value === monitor.interval_seconds));
     setEditExpectedStatus(monitor.expected_status_code ?? "");
+    setEditExpectedText(monitor.expected_response_text ?? "");
     setEditThreshold(monitor.response_time_threshold_ms ?? "");
+    setEditEnvironment(monitor.environment ?? "");
+    setEditTags((monitor.tags ?? []).join(", "));
   }, [monitor]);
 
   const update = useMutation({
     mutationFn: () =>
       monitorService.update(monitorId, {
-        name: editName,
-        url: monitor?.monitor_type === "HEARTBEAT" ? undefined : editUrl || null,
+        name: editName.trim(),
+        url:
+          monitor?.monitor_type === "HEARTBEAT"
+            ? undefined
+            : editUrl
+              ? normalizeUrlInput(editUrl, monitor?.monitor_type ?? "WEBSITE")
+              : null,
         interval_seconds: editInterval,
         expected_status_code: editExpectedStatus === "" ? null : editExpectedStatus,
+        expected_response_text: editExpectedText.trim() || null,
         response_time_threshold_ms: editThreshold === "" ? null : editThreshold,
+        environment: editEnvironment.trim() || null,
+        tags: editTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
       }),
     onSuccess: (updated) => {
       refreshMonitor();
-      notify(`${updated.name} updated.`);
+      notify(`"${updated.name}" updated.`);
     },
   });
   const remove = useMutation({
     mutationFn: () => monitorService.remove(monitorId),
     onSuccess: () => {
-      notify(`${monitor?.name ?? "Monitor"} deleted.`);
+      notify(`"${monitor?.name ?? "Monitor"}" deleted.`);
       queryClient.invalidateQueries({ queryKey: ["monitors"] });
+      queryClient.invalidateQueries({ queryKey: ["stats"] });
+      queryClient.invalidateQueries({ queryKey: ["shell-health"] });
       navigate("/app/monitors");
     },
   });
 
+  const isAwaitingFirst =
+    monitor &&
+    monitor.enabled &&
+    monitor.monitor_type !== "HEARTBEAT" &&
+    (monitor.status === "UNKNOWN" || !monitor.last_checked_at);
+
+  const handleDelete = () => {
+    if (!monitor) return;
+    confirmAction({
+      title: `Delete monitor "${monitor.name}"?`,
+      message: "Its check history and incidents will remain in reports.",
+    }).then((confirmed) => {
+      if (confirmed) {
+        remove.mutate();
+      }
+    });
+  };
+
   return (
     <section>
-      {query.isLoading ? <SkeletonGrid /> : null}
+      {query.isPending || query.isLoading ? <SkeletonGrid label="Loading monitor details…" /> : null}
       {query.isError ? <ErrorBox message={unwrapError(query.error)} /> : null}
       {monitor ? (
         <>
@@ -1628,45 +2694,62 @@ function MonitorDetail() {
               {monitor.enabled ? "Pause" : "Resume"}
             </button>
             <button className="button primary" disabled={runCheck.isPending} onClick={() => runCheck.mutate()}>
-              Run check
+              {runCheck.isPending ? "Checking…" : "Run check"}
             </button>
             <button
               className="button danger"
               disabled={remove.isPending}
-              onClick={() => {
-                confirmAction({
-                  title: `Delete monitor "${monitor.name}"?`,
-                  message: "Its check history and incidents will remain in reports.",
-                }).then((confirmed) => {
-                  if (confirmed) {
-                    remove.mutate();
-                  }
-                });
-              }}
+              onClick={handleDelete}
             >
               <Trash2 size={16} />
               Delete
             </button>
           </PageHeader>
+          {organization ? <NoAlertChannelBanner organization={organization} showConfiguredSummary /> : null}
+          {isAwaitingFirst ? (
+            <div className="banner info" role="status">
+              <div className="banner-body">
+                <Loader2 size={17} className="spin" aria-hidden="true" />
+                <div>
+                  <strong>Waiting for first check…</strong>
+                  <p>
+                    Scheduled checks run automatically within ~1 minute. This page refreshes every 10 seconds,
+                    or click &ldquo;Run check&rdquo; above to test right now.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {monitor.last_warning ? (
+            <div className="banner warn" role="status">
+              <div className="banner-body">
+                <AlertTriangle size={18} />
+                <div>
+                  <strong>Content warning</strong>
+                  <p>{monitor.last_warning}</p>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {pause.isError ? <ErrorBox message={unwrapError(pause.error)} /> : null}
           {resume.isError ? <ErrorBox message={unwrapError(resume.error)} /> : null}
           {runCheck.isError ? <ErrorBox message={unwrapError(runCheck.error)} /> : null}
           {update.isError ? <ErrorBox message={unwrapError(update.error)} /> : null}
           {remove.isError ? <ErrorBox message={unwrapError(remove.error)} /> : null}
           <div className="metric-grid">
-            <Metric label="Status" value={monitor.status} icon={Activity} />
-            <Metric label="Type" value={monitor.monitor_type} icon={MonitorCheck} />
+            <Metric label="Status" value={isAwaitingFirst ? "PENDING" : monitor.status} icon={Activity} />
+            <Metric label="Type" value={formatMonitorType(monitor.monitor_type)} icon={MonitorCheck} />
             <Metric label="Failures" value={monitor.consecutive_failures} icon={AlertTriangle} tone="bad" />
             <Metric label="Successes" value={monitor.consecutive_successes} icon={CheckCircle2} tone="ok" />
             <Metric
               label="Uptime"
-              value={stats.data ? `${stats.data.uptime_percentage}%` : "0%"}
+              value={stats.data ? `${stats.data.uptime_percentage}%` : "—"}
               icon={Gauge}
               tone="ok"
             />
             <Metric
               label="Avg latency"
-              value={stats.data?.average_latency_ms ? `${stats.data.average_latency_ms} ms` : "No data"}
+              value={stats.data?.average_latency_ms ? `${Math.round(stats.data.average_latency_ms)} ms` : "No data"}
               icon={Clock}
             />
           </div>
@@ -1678,12 +2761,28 @@ function MonitorDetail() {
                 <dd>{monitor.http_method}</dd>
                 <dt>Expected status</dt>
                 <dd>{monitor.expected_status_code ?? "Any"}</dd>
+                <dt>Keyword check</dt>
+                <dd>{monitor.expected_response_text ?? "None (status code only)"}</dd>
                 <dt>Interval</dt>
-                <dd>{monitor.interval_seconds}s</dd>
+                <dd>{formatInterval(monitor.interval_seconds)}</dd>
+                {monitor.last_resolved_url && monitor.last_resolved_url !== monitor.url ? (
+                  <>
+                    <dt>Resolved URL</dt>
+                    <dd>{monitor.last_resolved_url}</dd>
+                  </>
+                ) : null}
                 <dt>Last checked</dt>
-                <dd>{formatDate(monitor.last_checked_at)}</dd>
+                <dd>
+                  <Timestamp
+                    value={monitor.last_checked_at}
+                    fallback={isAwaitingFirst ? "Within ~1 min" : "Not yet"}
+                    showFull
+                  />
+                </dd>
                 <dt>Next check</dt>
-                <dd>{formatDate(monitor.next_check_at)}</dd>
+                <dd>
+                  <Timestamp value={monitor.next_check_at} fallback="Not scheduled" showFull />
+                </dd>
                 {monitor.environment ? (
                   <>
                     <dt>Environment</dt>
@@ -1713,20 +2812,49 @@ function MonitorDetail() {
               {monitor.monitor_type !== "HEARTBEAT" ? (
                 <label>
                   Target URL
-                  <input type="url" value={editUrl} onChange={(event) => setEditUrl(event.target.value)} required />
+                  <input
+                    type="text"
+                    inputMode="url"
+                    value={editUrl}
+                    onChange={(event) => setEditUrl(event.target.value)}
+                    required
+                  />
                 </label>
               ) : null}
               <div className="form-grid compact-grid">
                 <label>
-                  Interval seconds
-                  <input
-                    type="number"
-                    min={10}
-                    max={3600}
-                    value={editInterval}
-                    onChange={(event) => setEditInterval(Number(event.target.value))}
-                  />
+                  Check interval
+                  <select
+                    value={editCustomInterval ? "custom" : String(editInterval)}
+                    onChange={(event) => {
+                      if (event.target.value === "custom") {
+                        setEditCustomInterval(true);
+                      } else {
+                        setEditCustomInterval(false);
+                        setEditInterval(Number(event.target.value));
+                      }
+                    }}
+                  >
+                    {INTERVAL_PRESETS.map((preset) => (
+                      <option key={preset.value} value={preset.value}>
+                        {preset.label}
+                      </option>
+                    ))}
+                    <option value="custom">Custom (seconds)…</option>
+                  </select>
                 </label>
+                {editCustomInterval ? (
+                  <label>
+                    Custom seconds
+                    <input
+                      type="number"
+                      min={10}
+                      max={3600}
+                      value={editInterval}
+                      onChange={(event) => setEditInterval(Number(event.target.value))}
+                    />
+                  </label>
+                ) : null}
                 <label>
                   Expected status
                   <input
@@ -1741,7 +2869,7 @@ function MonitorDetail() {
                   />
                 </label>
                 <label>
-                  Latency threshold
+                  Latency threshold (ms)
                   <input
                     type="number"
                     min={1}
@@ -1750,9 +2878,58 @@ function MonitorDetail() {
                   />
                 </label>
               </div>
-              <button className="button primary" disabled={update.isPending}>
-                {update.isPending ? "Saving..." : "Save changes"}
-              </button>
+              {monitor.monitor_type === "WEBSITE" || monitor.monitor_type === "API" ? (
+                <label>
+                  Expected keyword in response
+                  <input
+                    value={editExpectedText}
+                    onChange={(event) => setEditExpectedText(event.target.value)}
+                    placeholder="Optional word from your page to prevent false UP on parked domains"
+                  />
+                </label>
+              ) : null}
+              <div className="form-grid compact-grid">
+                <label>
+                  Environment
+                  <input
+                    value={editEnvironment}
+                    onChange={(event) => setEditEnvironment(event.target.value)}
+                    placeholder="production"
+                  />
+                </label>
+                <label>
+                  Tags
+                  <input
+                    value={editTags}
+                    onChange={(event) => setEditTags(event.target.value)}
+                    placeholder="critical, web"
+                  />
+                </label>
+              </div>
+              <div className="sticky-form-bar">
+                <div className="form-actions">
+                  <button className="button primary" disabled={update.isPending}>
+                    {update.isPending ? "Saving…" : "Save changes"}
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={pause.isPending || resume.isPending}
+                    onClick={() => (monitor.enabled ? pause.mutate() : resume.mutate())}
+                  >
+                    {monitor.enabled ? "Pause" : "Resume"}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="button danger compact"
+                  disabled={remove.isPending}
+                  onClick={handleDelete}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              </div>
             </form>
             {monitor.ssl_expires_at ? (
               <section className="panel">
@@ -1775,22 +2952,46 @@ function MonitorDetail() {
             ) : null}
             <section className="panel">
               <h2>Recent checks</h2>
-              {checks.isLoading ? <div className="skeleton table-skeleton" /> : null}
+              {checks.isPending || checks.isLoading ? <TableSkeleton label="Loading recent checks…" /> : null}
               {checks.isError ? <ErrorBox message={unwrapError(checks.error)} /> : null}
-              {!checks.isLoading && !(checks.data?.results.length ?? 0) ? (
-                <EmptyInline text="No check results yet." />
+              {!checks.isPending && !checks.isLoading && !(checks.data?.results.length ?? 0) ? (
+                <EmptyInline
+                  text={
+                    isAwaitingFirst
+                      ? "First check is queued and will appear within ~1 minute."
+                      : "No check results yet."
+                  }
+                />
               ) : null}
               {checks.data?.results.length ? (
                 <div className="list-stack">
-                  {checks.data.results.slice(0, 8).map((check) => (
-                    <div key={check.id} className="list-row">
-                      <strong>{formatDate(check.checked_at)}</strong>
-                      <span>{check.latency_ms ? `${Math.round(check.latency_ms)} ms` : "No latency"}</span>
-                      <span className={check.success ? "status ok" : "status bad"}>
-                        {check.success ? "PASS" : "FAIL"}
-                      </span>
-                    </div>
-                  ))}
+                  {checks.data.results.slice(0, 8).map((check) => {
+                    const redirect =
+                      typeof check.meta?.redirect_location === "string"
+                        ? check.meta.redirect_location
+                        : null;
+                    return (
+                      <div key={check.id} className="list-row">
+                        <div>
+                          <strong>
+                            <Timestamp value={check.checked_at} />
+                          </strong>
+                          {check.error_message ? (
+                            <span className="sub-metric">{check.error_message}</span>
+                          ) : redirect ? (
+                            <span className="sub-metric">→ {redirect}</span>
+                          ) : null}
+                        </div>
+                        <span>
+                          {check.status_code ? `HTTP ${check.status_code} · ` : ""}
+                          {check.latency_ms != null ? `${Math.round(check.latency_ms)} ms` : "No latency"}
+                        </span>
+                        <span className={check.success ? "status ok" : "status bad"}>
+                          {check.success ? "PASS" : "FAIL"}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : null}
             </section>
@@ -1809,6 +3010,18 @@ function Alerts({ organization }: { organization?: Organization }) {
     queryFn: () => alertService.list(organization?.public_id),
     enabled: Boolean(organization),
   });
+  const monitors = useQuery({
+    queryKey: ["monitors", organization?.public_id],
+    queryFn: () => monitorService.list(organization!.public_id),
+    enabled: Boolean(organization),
+  });
+  const monitorNames = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const monitor of monitors.data?.monitors ?? []) {
+      map.set(monitor.id, monitor.name);
+    }
+    return map;
+  }, [monitors.data]);
   const acknowledge = useMutation({
     mutationFn: (id: number) => alertService.acknowledge(id),
     onSuccess: (alert) => {
@@ -1832,23 +3045,38 @@ function Alerts({ organization }: { organization?: Organization }) {
   return (
     <section>
       <PageHeader title="Alerts" description="Triggered monitor alerts that need attention." />
-      {query.isLoading ? <TableSkeleton /> : null}
+      {query.isPending || query.isLoading ? <TableSkeleton label="Loading alerts…" /> : null}
       {query.isError ? <ErrorBox message={unwrapError(query.error)} /> : null}
       {acknowledge.isError ? <ErrorBox message={unwrapError(acknowledge.error)} /> : null}
       {resolve.isError ? <ErrorBox message={unwrapError(resolve.error)} /> : null}
-      {!query.isLoading && !alerts.length ? <EmptyInline text="No alerts recorded." /> : null}
+      {!query.isPending && !query.isLoading && !alerts.length ? <EmptyInline text="No alerts recorded." /> : null}
       {alerts.length ? (
         <DataTable
           headers={["Alert", "Severity", "Status", "Monitor", "Created", "Message", ""]}
+          colWidths={["20%", "94px", "108px", "125px", "96px", undefined, "176px"]}
           rows={alerts.map((alert) => [
-            alert.title,
-            alert.severity,
+            <span className="message-clamp" title={alert.title}>
+              {alert.title}
+            </span>,
+            <span
+              className={
+                alert.severity === "critical" || alert.severity === "error"
+                  ? "status bad"
+                  : alert.severity === "warning"
+                    ? "status warn"
+                    : "status ok"
+              }
+            >
+              {alert.severity}
+            </span>,
             <span className={alert.resolved ? "status ok" : alert.acknowledged ? "status warn" : "status bad"}>
               {alert.resolved ? "RESOLVED" : alert.acknowledged ? "ACKNOWLEDGED" : "OPEN"}
             </span>,
-            `Monitor #${alert.monitor_id}`,
-            formatDate(alert.created_at || alert.triggered_at),
-            alert.message,
+            monitorNames.get(alert.monitor_id) ?? `Monitor #${alert.monitor_id}`,
+            <Timestamp value={alert.created_at || alert.triggered_at} />,
+            <span className="message-clamp" title={alert.message}>
+              {alert.message}
+            </span>,
             <div className="row-actions">
               <button
                 className="button compact"
@@ -1997,43 +3225,120 @@ function AlertChannels({ organization }: { organization?: Organization }) {
   const [name, setName] = useState("");
   const [type, setType] = useState<NotificationChannel["channel_type"]>("EMAIL");
   const [target, setTarget] = useState("");
+  const [sendTestOnCreate, setSendTestOnCreate] = useState(true);
+  const [pendingVerifyChannel, setPendingVerifyChannel] = useState<NotificationChannel | null>(null);
   const [editing, setEditing] = useState<NotificationChannel | null>(null);
   const [editName, setEditName] = useState("");
   const [editTarget, setEditTarget] = useState("");
   const [editActive, setEditActive] = useState(true);
+  const resendTest = useMutation({
+    mutationFn: (channel: NotificationChannel) => alertChannelService.test(channel.id),
+    onSuccess: (_data, channel) => {
+      notify(`Test alert sent to "${channel.name}". Check your inbox to confirm delivery.`, "info");
+    },
+  });
   const create = useMutation({
     mutationFn: () =>
       alertChannelService.create({
         organization_id: organization?.id,
-        name,
+        name: name.trim(),
         channel_type: type,
-        config: type === "EMAIL" ? { email: target } : { chat_id: target },
+        config: type === "EMAIL" ? { email: target.trim() } : { chat_id: target.trim() },
       }),
-    onSuccess: () => {
+    onSuccess: (createdChannel) => {
       setName("");
       setTarget("");
       queryClient.invalidateQueries({ queryKey: ["alert-channels"] });
-      notify("Alert channel created.");
+      if (sendTestOnCreate) {
+        setPendingVerifyChannel(createdChannel);
+        alertChannelService
+          .test(createdChannel.id)
+          .then(() => {
+            notify(
+              `"${createdChannel.name}" created and test alert sent — confirm you received it.`,
+              "info",
+            );
+          })
+          .catch(() => {
+            notify(`"${createdChannel.name}" created, but test alert could not be queued.`, "error");
+          });
+      } else {
+        notify(`"${createdChannel.name}" alert channel created.`);
+      }
     },
   });
   const update = useMutation({
     mutationFn: () =>
       alertChannelService.update(editing!.id, {
-        name: editName,
-        config: editing!.channel_type === "EMAIL" ? { email: editTarget } : { chat_id: editTarget },
+        name: editName.trim(),
+        config: editing!.channel_type === "EMAIL" ? { email: editTarget.trim() } : { chat_id: editTarget.trim() },
         is_active: editActive,
       }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       setEditing(null);
       queryClient.invalidateQueries({ queryKey: ["alert-channels"] });
-      notify("Alert channel updated.");
+      notify(`"${updated.name}" updated.`);
     },
   });
   const channels = query.data?.channels ?? [];
 
+  if (!organization) {
+    return <EmptyOrganizations />;
+  }
+
   return (
     <section>
       <PageHeader title="Alert Channels" description="Email and Telegram destinations for incident alerts." />
+      <div className="banner info" role="note">
+        <div className="banner-body">
+          <Info size={18} />
+          <div>
+            <strong>Workspace-wide alert routing</strong>
+            <p>
+              All active channels below automatically receive downtime and recovery notifications for every
+              monitor in <strong>{organization.name}</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+      {pendingVerifyChannel ? (
+        <div className="banner warn" role="status">
+          <div className="banner-body">
+            <Bell size={18} />
+            <div>
+              <strong>Confirm delivery for &ldquo;{pendingVerifyChannel.name}&rdquo;</strong>
+              <p>
+                We queued a test alert to{" "}
+                <strong>
+                  {String(pendingVerifyChannel.config.email ?? pendingVerifyChannel.config.chat_id ?? "")}
+                </strong>
+                . Check your inbox (and spam folder) to make sure there are no typos — otherwise downtime
+                alerts could be silently missed.
+              </p>
+            </div>
+          </div>
+          <div className="banner-actions">
+            <button
+              type="button"
+              className="button secondary compact"
+              disabled={resendTest.isPending}
+              onClick={() => resendTest.mutate(pendingVerifyChannel)}
+            >
+              {resendTest.isPending ? "Sending…" : "Resend test"}
+            </button>
+            <button
+              type="button"
+              className="button primary compact"
+              onClick={() => {
+                notify(`"${pendingVerifyChannel.name}" delivery confirmed.`);
+                setPendingVerifyChannel(null);
+              }}
+            >
+              I received it
+            </button>
+          </div>
+        </div>
+      ) : null}
       <form
         className="form-panel inline-form"
         onSubmit={(event) => {
@@ -2043,17 +3348,28 @@ function AlertChannels({ organization }: { organization?: Organization }) {
       >
         <input placeholder="Channel name" aria-label="Channel name" value={name} onChange={(event) => setName(event.target.value)} required />
         <select aria-label="Channel type" value={type} onChange={(event) => setType(event.target.value as NotificationChannel["channel_type"])}>
-          <option>EMAIL</option>
-          <option>TELEGRAM</option>
+          <option value="EMAIL">Email</option>
+          <option value="TELEGRAM">Telegram</option>
         </select>
         <input
+          type={type === "EMAIL" ? "email" : "text"}
           placeholder={type === "EMAIL" ? "alerts@example.com" : "Telegram chat ID"}
           aria-label={type === "EMAIL" ? "Alert email address" : "Telegram chat ID"}
           value={target}
           onChange={(event) => setTarget(event.target.value)}
           required
         />
-        <button className="button primary">Create</button>
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={sendTestOnCreate}
+            onChange={(event) => setSendTestOnCreate(event.target.checked)}
+          />
+          Send test alert to verify
+        </label>
+        <button className="button primary" disabled={create.isPending}>
+          {create.isPending ? "Creating…" : "Create"}
+        </button>
       </form>
       {create.isError ? <ErrorBox message={unwrapError(create.error)} /> : null}
       {update.isError ? <ErrorBox message={unwrapError(update.error)} /> : null}
@@ -2067,6 +3383,7 @@ function AlertChannels({ organization }: { organization?: Organization }) {
         >
           <input aria-label="Channel name" value={editName} onChange={(event) => setEditName(event.target.value)} required />
           <input
+            type={editing.channel_type === "EMAIL" ? "email" : "text"}
             aria-label={editing.channel_type === "EMAIL" ? "Alert email address" : "Telegram chat ID"}
             value={editTarget}
             onChange={(event) => setEditTarget(event.target.value)}
@@ -2086,14 +3403,14 @@ function AlertChannels({ organization }: { organization?: Organization }) {
           </div>
         </form>
       ) : null}
-      {query.isLoading ? <TableSkeleton /> : null}
-      {!query.isLoading && !channels.length ? <EmptyInline text="No alert channels yet." /> : null}
+      {query.isPending || query.isLoading ? <TableSkeleton label="Loading alert channels…" /> : null}
+      {!query.isPending && !query.isLoading && !channels.length ? <EmptyInline text="No alert channels yet." /> : null}
       {channels.length ? (
         <DataTable
           headers={["Name", "Type", "Target", "Status", ""]}
           rows={channels.map((channel) => [
             channel.name,
-            channel.channel_type,
+            channel.channel_type === "EMAIL" ? "Email" : "Telegram",
             String(channel.config.email ?? channel.config.chat_id ?? "Configured"),
             channel.is_active ? <span className="status ok">ACTIVE</span> : <span className="status muted">OFF</span>,
             <ChannelActions
@@ -2750,13 +4067,14 @@ function ChannelActions({ channel, onEdit }: { channel: NotificationChannel; onE
   return (
     <div className="row-actions">
       <button
-        className="icon-button"
+        className="button secondary compact"
         title="Send test alert"
         aria-label={`Send test alert to ${channel.name}`}
         disabled={test.isPending}
         onClick={() => test.mutate()}
       >
-        <Bell size={16} />
+        <Send size={13} />
+        {test.isPending ? "Sending…" : "Send test"}
       </button>
       <button className="icon-button" title="Edit channel" aria-label={`Edit channel ${channel.name}`} onClick={onEdit}>
         <Pencil size={16} />
@@ -3980,7 +5298,7 @@ function HealthPage({ organization }: { organization?: Organization }) {
           headers={["Service", "Type", "Status", "Uptime 24h", "Latency 24h", "Client", "Environment", "Tags", "SSL", "Last checked"]}
           rows={services.map((service) => [
             <Link to={`/app/monitors/${service.public_id}`}>{service.name}</Link>,
-            service.monitor_type,
+            formatMonitorType(service.monitor_type),
             <span className={service.in_maintenance ? "status" : statusClass(service.status)}>
               {service.in_maintenance ? "MAINTENANCE" : service.status}
             </span>,
@@ -3996,7 +5314,7 @@ function HealthPage({ organization }: { organization?: Organization }) {
                   ? <span className="status warn">{Math.round(service.ssl_days_remaining)}d</span>
                   : `${Math.round(service.ssl_days_remaining)}d`
               : "—",
-            formatDate(service.last_checked_at),
+            <Timestamp value={service.last_checked_at} />,
           ])}
         />
       ) : null}
@@ -4044,15 +5362,27 @@ function Metric({
   );
 }
 
-function DataTable({ headers, rows }: { headers: string[]; rows: React.ReactNode[][] }) {
+function DataTable({
+  headers,
+  rows,
+  colWidths,
+}: {
+  headers: string[];
+  rows: React.ReactNode[][];
+  colWidths?: (string | undefined)[];
+}) {
   return (
     <>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              {headers.map((header) => (
-                <th key={header} scope="col">
+              {headers.map((header, index) => (
+                <th
+                  key={header}
+                  scope="col"
+                  style={colWidths?.[index] ? { width: colWidths[index] } : undefined}
+                >
                   {header}
                 </th>
               ))}
@@ -4126,18 +5456,32 @@ function EmptyInline({ text }: { text: string }) {
   return <div className="empty-inline">{text}</div>;
 }
 
-function SkeletonGrid() {
+function SkeletonGrid({ label = "Loading…" }: { label?: string }) {
   return (
-    <div className="metric-grid">
-      {Array.from({ length: 4 }).map((_, index) => (
-        <div className="skeleton" key={index} />
-      ))}
+    <div className="loading-state" role="status" aria-live="polite">
+      <div className="loading-bar">
+        <Loader2 size={15} className="spin" aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      <div className="metric-grid">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div className="skeleton" key={index} />
+        ))}
+      </div>
     </div>
   );
 }
 
-function TableSkeleton() {
-  return <div className="skeleton table-skeleton" />;
+function TableSkeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="loading-state" role="status" aria-live="polite">
+      <div className="loading-bar">
+        <Loader2 size={15} className="spin" aria-hidden="true" />
+        <span>{label}</span>
+      </div>
+      <div className="skeleton table-skeleton" />
+    </div>
+  );
 }
 
 export function App() {

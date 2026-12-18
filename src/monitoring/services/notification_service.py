@@ -86,8 +86,12 @@ class NotificationChannelService:
         return True
 
     def _validate_channel_config(self, channel_type: str, config: dict[str, object]) -> None:
-        if channel_type == "EMAIL" and not config.get("email"):
-            raise ValueError("EMAIL channel requires config.email")
+        if channel_type == "EMAIL":
+            email = str(config.get("email") or "").strip()
+            if not email:
+                raise ValueError("EMAIL channel requires config.email")
+            if "@" not in email or "." not in email.split("@", 1)[-1] or " " in email:
+                raise ValueError("EMAIL channel requires a valid email address")
         if channel_type == "TELEGRAM" and not config.get("chat_id"):
             raise ValueError("TELEGRAM channel requires config.chat_id")
 

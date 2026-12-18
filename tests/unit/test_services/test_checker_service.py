@@ -299,3 +299,51 @@ async def test_post_monitor_uses_configured_request() -> None:
         headers={"X-Test": "1"},
         content=b'{"ping": true}',
     )
+
+
+@pytest.mark.unit
+async def test_http_check_captures_redirect_and_final_url_meta() -> None:
+    monitor = _make_monitor(url="https://example.com")
+    checker = CheckerService()
+    mock_resp = _mock_response(301)
+    mock_resp.url = "https://example.com"
+    mock_resp.headers = {"location": "https://www.example.com/"}
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client_cls.return_value = mock_client
+
+        result = await checker.check_http_endpoint(monitor)
+
+    assert result.success is True
+    assert result.meta is not None
+    assert result.meta["final_url"] == "https://example.com"
+    assert result.meta["redirect_location"] == "https://www.example.com/"
+
+
+@pytest.mark.unit
+async def test_http_check_flags_suspected_parked_domain_when_no_keyword_set() -> None:
+    monitor = _make_monitor(url="https://expired.example.com")
+    checker = CheckerService()
+    mock_resp = _mock_response(
+        200,
+        text="<html><body>This domain has expired. Renew this domain now.</body></html>",
+    )
+    mock_resp.url = "https://expired.example.com"
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client_cls.return_value = mock_client
+
+        result = await checker.check_http_endpoint(monitor)
+
+    assert result.success is True
+    assert result.meta is not None
+    assert result.meta["suspected_parked"] is True
+    assert "parked or expired" in str(result.meta["warning"])

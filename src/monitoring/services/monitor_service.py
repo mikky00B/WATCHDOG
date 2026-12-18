@@ -4,7 +4,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monitoring.models.check_result import CheckResult
@@ -171,8 +171,12 @@ class MonitorService:
         total_result = await self.db.execute(count_stmt)
         total = total_result.scalar() or 0
 
-        # Get paginated results
-        stmt = base_stmt.offset(skip).limit(limit)
+        # Get paginated results in deterministic newest-first order
+        stmt = (
+            base_stmt.order_by(Monitor.created_at.desc(), Monitor.id.desc())
+            .offset(skip)
+            .limit(limit)
+        )
         result = await self.db.execute(stmt)
         monitors = list(result.scalars().all())
 
@@ -370,6 +374,76 @@ class MonitorService:
             "last_status_code": latest.status_code if latest is not None else None,
             "last_error_message": latest.error_message if latest is not None else None,
         }
+
+    async def get_monitor_summaries(
+        self,
+        monitor_ids: list[int],
+    ) -> dict[int, dict[str, object]]:
+        """Batch-fetch latest check metrics and 24h uptime for a list of monitor IDs."""
+        if not monitor_ids:
+            return {}
+
+        summaries: dict[int, dict[str, object]] = {
+            monitor_id: {} for monitor_id in monitor_ids
+        }
+
+        latest_subq = (
+            select(
+                CheckResult.monitor_id,
+                func.max(CheckResult.id).label("max_id"),
+            )
+            .where(CheckResult.monitor_id.in_(monitor_ids))
+            .group_by(CheckResult.monitor_id)
+            .subquery()
+        )
+        latest_results = (
+            await self.db.execute(
+                select(CheckResult).join(
+                    latest_subq,
+                    CheckResult.id == latest_subq.c.max_id,
+                )
+            )
+        ).scalars().all()
+
+        for check in latest_results:
+            meta = check.meta or {}
+            resolved_url = meta.get("redirect_location") or meta.get("final_url")
+            warning = meta.get("warning")
+            summaries[check.monitor_id].update(
+                {
+                    "last_latency_ms": round(float(check.latency_ms), 1)
+                    if check.latency_ms is not None
+                    else None,
+                    "last_status_code": check.status_code,
+                    "last_resolved_url": str(resolved_url) if resolved_url else None,
+                    "last_warning": str(warning) if warning else None,
+                }
+            )
+
+        window_start = datetime.now(UTC) - timedelta(hours=24)
+        uptime_rows = (
+            await self.db.execute(
+                select(
+                    CheckResult.monitor_id,
+                    func.count(CheckResult.id).label("total"),
+                    func.sum(case((CheckResult.success.is_(True), 1), else_=0)).label("ok"),
+                )
+                .where(
+                    CheckResult.monitor_id.in_(monitor_ids),
+                    CheckResult.checked_at >= window_start,
+                )
+                .group_by(CheckResult.monitor_id)
+            )
+        ).all()
+
+        for monitor_id, total_checks, ok_checks in uptime_rows:
+            if total_checks:
+                summaries[monitor_id]["uptime_24h"] = round(
+                    (int(ok_checks or 0) / int(total_checks)) * 100,
+                    2,
+                )
+
+        return summaries
 
     async def delete_monitor(self, monitor_id: uuid.UUID) -> bool:
         """

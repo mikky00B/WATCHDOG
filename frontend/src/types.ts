@@ -68,6 +68,11 @@ export type Monitor = {
   consecutive_successes: number;
   last_checked_at: string | null;
   next_check_at: string | null;
+  last_latency_ms?: number | null;
+  last_status_code?: number | null;
+  last_resolved_url?: string | null;
+  last_warning?: string | null;
+  uptime_24h?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -181,6 +186,7 @@ export type CheckResult = {
   latency_ms: number | null;
   success: boolean;
   error_message: string | null;
+  meta?: Record<string, unknown> | null;
   checked_at: string;
 };
 

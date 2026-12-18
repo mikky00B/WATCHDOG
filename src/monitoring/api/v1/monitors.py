@@ -48,10 +48,24 @@ def _validate_monitor_url(url: str | None, monitor_type: str | None = None) -> N
         ) from exc
 
 
-def _monitor_response(monitor: Monitor) -> MonitorResponse:
+def _monitor_response(
+    monitor: Monitor,
+    summary: dict[str, object] | None = None,
+) -> MonitorResponse:
     response = MonitorResponse.model_validate(monitor)
     if monitor.heartbeat_key:
         response.heartbeat_url = f"/api/v1/monitors/heartbeat/{monitor.heartbeat_key}"
+    if summary:
+        if "last_latency_ms" in summary:
+            response.last_latency_ms = summary["last_latency_ms"]  # type: ignore[assignment]
+        if "last_status_code" in summary:
+            response.last_status_code = summary["last_status_code"]  # type: ignore[assignment]
+        if "last_resolved_url" in summary:
+            response.last_resolved_url = summary["last_resolved_url"]  # type: ignore[assignment]
+        if "last_warning" in summary:
+            response.last_warning = summary["last_warning"]  # type: ignore[assignment]
+        if "uptime_24h" in summary:
+            response.uptime_24h = summary["uptime_24h"]  # type: ignore[assignment]
     return response
 
 
@@ -137,8 +151,8 @@ async def get_monitor(
 ) -> MonitorResponse:
     """Get a monitor by ID."""
     monitor = await _ensure_monitor_access(monitor_id, db, current_user)
-
-    return _monitor_response(monitor)
+    summaries = await MonitorService(db).get_monitor_summaries([monitor.id])
+    return _monitor_response(monitor, summaries.get(monitor.id))
 
 
 @router.get("/{monitor_id}/checks", response_model=CheckResultList)
@@ -270,8 +284,9 @@ async def list_monitors(
         environment=environment,
         tag=tag,
     )
+    summaries = await service.get_monitor_summaries([m.id for m in monitors])
     return MonitorList(
-        monitors=[_monitor_response(m) for m in monitors],
+        monitors=[_monitor_response(m, summaries.get(m.id)) for m in monitors],
         total=total,
     )
 
