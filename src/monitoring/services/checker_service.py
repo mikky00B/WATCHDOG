@@ -48,7 +48,7 @@ def _extract_http_meta(monitor: Monitor, response: httpx.Response) -> dict[str, 
     """Capture resolved URL, redirect target, and parked-domain hints from an HTTP response."""
     meta: dict[str, object] = {}
     response_url = getattr(response, "url", None)
-    if isinstance(response_url, (str, httpx.URL)):
+    if isinstance(response_url, str | httpx.URL):
         final_url = str(response_url)
         if final_url:
             meta["final_url"] = final_url

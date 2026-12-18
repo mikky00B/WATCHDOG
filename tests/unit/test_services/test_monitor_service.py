@@ -150,6 +150,7 @@ async def test_get_monitor_summaries_returns_latest_metrics_and_24h_uptime(
     sample_monitor: Monitor,
 ) -> None:
     from datetime import UTC, datetime
+
     from monitoring.models.check_result import CheckResult
 
     test_db.add_all(
